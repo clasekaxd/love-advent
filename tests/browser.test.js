@@ -145,6 +145,32 @@ for (const [engine, browserType, viewport] of [
       await page.getByRole('button', { name: '1 de diciembre de 2026, disponible', exact: true }).waitFor();
       assert.equal(await page.getByRole('button', { name: '2 de diciembre de 2026, bloqueado', exact: true }).isDisabled(), true);
       assert.equal(await page.getByRole('button', { name: 'Editor' }).isVisible(), false);
+      if (engine === 'Chromium') {
+        const denied = await page.evaluate(async () => {
+          const { getDatabase, get, ref } = await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js');
+          const realTime = Date.now;
+          Date.now = () => realTime() + 60_000;
+          try {
+            await get(ref(getDatabase(), 'publications/02/details'));
+            return false;
+          } catch (error) {
+            return String(error.code || error.message).toLowerCase().includes('permission');
+          } finally {
+            Date.now = realTime;
+          }
+        });
+        assert.equal(denied, true, 'the emulator still denies a future letter with the browser clock advanced');
+        await page.evaluate(async () => {
+          const { getDatabase, goOffline } = await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js');
+          goOffline(getDatabase());
+        });
+        await page.getByText('Conectando para comprobar los sobres…').waitFor();
+        await page.evaluate(async () => {
+          const { getDatabase, goOnline } = await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js');
+          goOnline(getDatabase());
+        });
+        await page.waitForFunction(() => document.getElementById('calendar-status').textContent === '');
+      }
       await assertNoOverflow(page);
       if (process.env.LOVE_ADVENT_SCREENSHOTS) {
         await mkdir(process.env.LOVE_ADVENT_SCREENSHOTS, { recursive: true });
