@@ -10,7 +10,7 @@ Calendario de Adviento privado para dos. GitHub Pages sirve la interfaz estátic
 4. Abre el archivo privado de inicialización entregado con el proyecto. Sustituye las claves `ADMIN_UID` y `LECTORA_UID` por los UID correspondientes. Con la base recién creada y vacía, abre **Datos → ⋮ → Importar JSON** en la raíz e importa el archivo privado. El archivo incluye únicamente la bienvenida, las fechas, los roles y los borradores vacíos. Guárdalo fuera del repositorio.
 5. En GitHub, abre **Settings → Pages**, elige **Deploy from a branch**, selecciona **main** y **/docs** y guarda. Activa **Enforce HTTPS** cuando esté disponible.
 
-Comprueba ambos accesos en el enlace HTTPS antes de compartirlo. La cuenta lectora puede consultar el regalo. La cuenta administradora puede además abrir **Editor** desde la cabecera.
+Comprueba ambos accesos en el enlace HTTPS antes de compartirlo. En la web, introduce `admin` o `mipeque` como nombre de usuario, sin añadir el dominio. La cuenta lectora puede consultar el regalo. La cuenta administradora puede además abrir **Editor** desde la cabecera.
 
 ## Editar una sorpresa
 

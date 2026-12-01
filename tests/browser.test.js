@@ -22,14 +22,15 @@ const mediaFixtures = {
 const types = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.woff2': 'font/woff2', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
 
 async function createAccount(role) {
-  const email = `${role}-${crypto.randomUUID()}@example.test`;
+  const username = `${role}-${crypto.randomUUID()}`;
+  const email = `${username}@loveadvent.example`;
   const result = await fetch(`${authHost}/identitytoolkit.googleapis.com/v1/accounts:signUp?key=key`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ email, password: examplePassword, returnSecureToken: true }),
   });
   assert.equal(result.ok, true);
-  return { email, uid: (await result.json()).localId };
+  return { username, uid: (await result.json()).localId };
 }
 
 async function startFrontend() {
@@ -67,8 +68,8 @@ async function routeSdk(context) {
   });
 }
 
-async function signIn(page, email) {
-  await page.getByLabel('Correo electrónico').fill(email);
+async function signIn(page, username) {
+  await page.getByLabel('Nombre de usuario').fill(` ${username.toUpperCase()} `);
   await page.getByLabel('Contraseña').fill(examplePassword);
   await page.getByRole('button', { name: /Iniciar sesión/ }).click();
   try {
@@ -139,7 +140,11 @@ for (const [engine, browserType, viewport] of [
       }));
       await page.goto(frontend.url);
       await assertNoOverflow(page);
-      await signIn(page, reader.email);
+      await page.getByLabel('Nombre de usuario').fill(`${reader.username}@loveadvent.example`);
+      await page.getByLabel('Contraseña').fill(examplePassword);
+      await page.getByRole('button', { name: /Iniciar sesión/ }).click();
+      await page.getByText('Introduce tu nombre de usuario sin el dominio.').waitFor();
+      await signIn(page, reader.username);
       await page.getByRole('button', { name: 'Abrir prueba' }).click();
       assert.equal(await page.locator('.envelope').count(), 24);
       await page.getByRole('button', { name: '1 de diciembre de 2026, disponible', exact: true }).waitFor();
@@ -206,7 +211,7 @@ for (const [engine, browserType, viewport] of [
       assert.equal(await reopened.locator('#welcome-title').textContent(), '');
 
       if (engine === 'Chromium') {
-        await signIn(reopened, admin.email);
+        await signIn(reopened, admin.username);
         await reopened.getByRole('button', { name: 'Editor', exact: true }).click();
         await reopened.getByRole('button', { name: '3 de diciembre de 2026', exact: true }).click();
         await reopened.getByRole('button', { name: 'Programar', exact: true }).click();

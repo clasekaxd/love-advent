@@ -384,11 +384,16 @@ window.addEventListener('focus', refreshCalendar);
 loginForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   if (!api) return;
+  const fields = new FormData(loginForm);
+  const username = fields.get('username').trim().toLowerCase();
+  if (!/^[a-z0-9][a-z0-9_-]*$/.test(username)) {
+    loginStatus.textContent = 'Introduce tu nombre de usuario sin el dominio.';
+    return;
+  }
   loginButton.disabled = true;
   loginStatus.textContent = 'Iniciando sesión…';
-  const fields = new FormData(loginForm);
   try {
-    const result = await api.login(fields.get('email').trim(), fields.get('password'));
+    const result = await api.login(`${username}@loveadvent.example`, fields.get('password'));
     // Una credencial repetida puede devolver el mismo usuario sin emitir un nuevo evento.
     if (!identity && loginStatus.textContent === 'Iniciando sesión…') changeSession(result.user);
   } catch {
