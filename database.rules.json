@@ -1,0 +1,67 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "settings": {
+      "roles": {
+        "$uid": {
+          ".read": "auth != null && auth.uid == $uid"
+        }
+      },
+      "days": {
+        ".read": "auth != null && (root.child('settings/roles').child(auth.uid).val() == 'admin' || root.child('settings/roles').child(auth.uid).val() == 'reader')"
+      }
+    },
+    "welcome": {
+      ".read": "auth != null && (root.child('settings/roles').child(auth.uid).val() == 'admin' || root.child('settings/roles').child(auth.uid).val() == 'reader')"
+    },
+    "drafts": {
+      "$day": {
+        ".read": "auth != null && root.child('settings/roles').child(auth.uid).val() == 'admin'",
+        ".write": "auth != null && root.child('settings/roles').child(auth.uid).val() == 'admin' && root.child('settings/days').child($day).isNumber()",
+        ".validate": "newData.hasChild('details')",
+        "details": {
+          ".validate": "newData.hasChildren(['title', 'body', 'voucher'])"
+        },
+        "media": {
+          "$file": {
+            ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 8388608"
+          }
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "workflow": {
+      "$day": {
+        ".read": "auth != null && root.child('settings/roles').child(auth.uid).val() == 'admin'",
+        ".write": "auth != null && root.child('settings/roles').child(auth.uid).val() == 'admin' && root.child('settings/days').child($day).isNumber()",
+        ".validate": "newData.isString() && newData.val().length == 36"
+      }
+    },
+    "publications": {
+      "$day": {
+        ".write": "auth != null && root.child('settings/roles').child(auth.uid).val() == 'admin' && root.child('settings/days').child($day).isNumber()",
+        ".validate": "newData.hasChildren(['revision','details'])",
+        "revision": {
+          ".read": "auth != null && (root.child('settings/roles').child(auth.uid).val() == 'admin' || root.child('settings/roles').child(auth.uid).val() == 'reader') && root.child('settings/days').child($day).isNumber() && now >= root.child('settings/days').child($day).val()",
+          ".validate": "newData.isString() && newData.val().length == 36"
+        },
+        "details": {
+          ".read": "auth != null && (root.child('settings/roles').child(auth.uid).val() == 'admin' || root.child('settings/roles').child(auth.uid).val() == 'reader') && root.child('settings/days').child($day).isNumber() && now >= root.child('settings/days').child($day).val()",
+          ".validate": "newData.hasChildren(['title', 'body', 'voucher'])"
+        },
+        "media": {
+          "$file": {
+            ".read": "auth != null && (root.child('settings/roles').child(auth.uid).val() == 'admin' || root.child('settings/roles').child(auth.uid).val() == 'reader') && root.child('settings/days').child($day).isNumber() && now >= root.child('settings/days').child($day).val()",
+            ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 8388608"
+          }
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    }
+  }
+}

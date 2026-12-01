@@ -1,0 +1,414 @@
+import { firebaseConfig } from './firebase-config.js';
+import { days, dayLabel, mediaBlob, nextRefresh } from './advent.js';
+import { createEditor } from './editor.js';
+
+const byId = (id) => document.getElementById(id);
+const views = ['login', 'welcome', 'calendar', 'editor'];
+const loginForm = byId('login-form');
+const loginButton = loginForm.querySelector('button');
+const loginStatus = byId('login-status');
+const calendarStatus = byId('calendar-status');
+const envelopes = byId('envelopes');
+const letterDialog = byId('letter-dialog');
+const garden = byId('garden-blooms');
+const motion = matchMedia('(prefers-reduced-motion: reduce)');
+const buttons = new Map();
+
+let api;
+let identity;
+let sessionVersion = 0;
+let activeView;
+let clockOffset = 0;
+let connected = false;
+let timer;
+let timing = {};
+let readDays = new Set();
+let available = new Set();
+let pendingDays = new Set();
+let refreshVersion = 0;
+let letterVersion = 0;
+let subscriptions = [];
+const objectUrls = new Set();
+
+const editor = createEditor({
+  getApi: () => api,
+  canEdit: () => identity?.role === 'admin',
+  showLetter,
+  onPublished: () => refreshCalendar(),
+});
+
+function showView(name, focus = true) {
+  if (activeView === 'editor' && name !== 'editor') editor.reset();
+  for (const view of views) byId(`${view}-view`).hidden = view !== name;
+  activeView = name;
+  byId('editor-link').textContent = name === 'editor' ? 'Volver al calendario' : 'Editor';
+  if (focus) {
+    document.querySelector(`#${name}-view h1`).focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }
+  if (name === 'calendar') {
+    renderCalendar();
+    refreshCalendar();
+  }
+}
+
+function clearLetter() {
+  letterVersion++;
+  if (letterDialog.open) letterDialog.close();
+  for (const url of objectUrls) URL.revokeObjectURL(url);
+  objectUrls.clear();
+  byId('letter-title').textContent = '';
+  byId('letter-body').textContent = '';
+  byId('letter-voucher').querySelector('p').textContent = '';
+  byId('letter-files').replaceChildren();
+  byId('letter-status').textContent = '';
+}
+
+function resetSession() {
+  identity = undefined;
+  subscriptions.forEach((unsubscribe) => unsubscribe());
+  subscriptions = [];
+  clearTimeout(timer);
+  refreshVersion++;
+  timing = {};
+  clockOffset = 0;
+  connected = false;
+  available = new Set();
+  pendingDays = new Set();
+  readDays = new Set();
+  clearLetter();
+  editor.reset();
+  byId('logout').hidden = byId('editor-link').hidden = true;
+  for (const id of ['welcome-title', 'welcome-letter', 'open-gift', 'calendar-title', 'dedication', 'calendar-status', 'calendar-announcement']) {
+    byId(id).replaceChildren();
+  }
+  garden.replaceChildren();
+  renderCalendar();
+  document.title = 'Love Advent';
+}
+
+function storageKey(uid) {
+  return `love-advent:2026:${uid}:read`;
+}
+
+function restoreRead(uid) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey(uid)) || '[]');
+    return new Set(days.filter((day) => saved.includes(day)));
+  } catch {
+    return new Set();
+  }
+}
+
+function attachWelcome(welcome) {
+  byId('welcome-title').textContent = welcome.title;
+  byId('calendar-title').textContent = welcome.title;
+  byId('open-gift').textContent = welcome.button;
+  byId('dedication').textContent = welcome.dedication;
+  byId('welcome-letter').replaceChildren(...welcome.paragraphs.map((text) => {
+    const paragraph = document.createElement('p');
+    paragraph.textContent = text;
+    return paragraph;
+  }));
+  document.title = welcome.title;
+}
+
+async function changeSession(user) {
+  const version = ++sessionVersion;
+  resetSession();
+  loginButton.disabled = true;
+  if (!user) {
+    showView('login', false);
+    loginStatus.textContent = '';
+    loginButton.disabled = false;
+    return;
+  }
+  loginStatus.textContent = 'Comprobando el acceso…';
+  try {
+    const role = await api.read(`settings/roles/${user.uid}`);
+    if (version !== sessionVersion) return;
+    if (role !== 'admin' && role !== 'reader') {
+      // La cuenta puede ser válida en Authentication y carecer de acceso al regalo.
+      await api.logout();
+      if (version + 1 >= sessionVersion) loginStatus.textContent = 'Esta cuenta no tiene acceso al calendario.';
+      return;
+    }
+    const [welcome, dates] = await Promise.all([api.read('welcome'), api.read('settings/days')]);
+    if (version !== sessionVersion) return;
+    if (!welcome?.title || !Array.isArray(welcome.paragraphs) || !days.every((day) => Number.isFinite(dates?.[day]))) {
+      throw new Error('incomplete setup');
+    }
+    identity = { uid: user.uid, role };
+    timing = dates;
+    readDays = restoreRead(user.uid);
+    loginForm.reset();
+    attachWelcome(welcome);
+    byId('logout').hidden = false;
+    byId('editor-link').hidden = role !== 'admin';
+    showView('welcome');
+    subscriptions = [
+      api.subscribe('.info/serverTimeOffset', (offset) => {
+        if (version !== sessionVersion) return;
+        clockOffset = Number(offset) || 0;
+        if (connected) refreshCalendar();
+      }),
+      api.subscribe('.info/connected', (online) => {
+        if (version !== sessionVersion) return;
+        connected = online === true;
+        if (connected) refreshCalendar();
+        else calendarStatus.textContent = 'Conectando para comprobar los sobres…';
+      }),
+    ];
+  } catch {
+    if (version !== sessionVersion) return;
+    showView('login', false);
+    loginStatus.textContent = 'No se pudo cargar el calendario. Comprueba la conexión e inténtalo de nuevo.';
+    loginButton.disabled = false;
+  }
+}
+
+for (const day of days) {
+  const li = document.createElement('li');
+  const button = document.createElement('button');
+  const number = document.createElement('span');
+  const seal = document.createElement('span');
+  button.type = 'button';
+  button.className = 'envelope';
+  if (day === '24') button.classList.add('finale');
+  number.className = 'number';
+  number.textContent = day;
+  number.setAttribute('aria-hidden', 'true');
+  seal.className = 'seal';
+  seal.setAttribute('aria-hidden', 'true');
+  button.append(number, seal);
+  button.addEventListener('click', () => openEnvelope(day, button));
+  li.append(button);
+  envelopes.append(li);
+  buttons.set(day, button);
+}
+
+function renderCalendar() {
+  const states = { locked: 'bloqueado', available: 'disponible', read: 'leído' };
+  const seals = { locked: '·', available: '✦', read: '✓' };
+  for (const [day, button] of buttons) {
+    const state = !available.has(day) ? 'locked' : readDays.has(day) ? 'read' : 'available';
+    button.disabled = state === 'locked';
+    const status = pendingDays.has(day) ? 'bloqueado, pendiente de publicación' : states[state];
+    button.setAttribute('aria-label', `${dayLabel(day)}, ${status}`);
+    button.title = pendingDays.has(day) ? 'Pendiente de publicación' : '';
+    if (button.dataset.state === state) continue;
+    button.dataset.state = state;
+    button.lastElementChild.textContent = seals[state];
+  }
+  byId('garden-progress').textContent = `${readDays.size} de 24 cartas abiertas`;
+  for (const day of readDays) {
+    if (garden.querySelector(`[data-day="${day}"]`)) continue;
+    const index = Number(day) - 1;
+    const flower = document.createElement('span');
+    const blossom = document.createElement('span');
+    flower.className = 'bloom';
+    flower.dataset.day = day;
+    blossom.className = index % 2 ? 'blossom sunflower' : 'blossom';
+    flower.style.setProperty('--left', `${5 + index * 3.8}%`);
+    flower.style.setProperty('--height', `${44 + (index * 17) % 46}px`);
+    flower.style.setProperty('--bottom', `${10 + (index * 11) % 28}px`);
+    flower.style.setProperty('--angle', `${(index * 13) % 31 - 15}deg`);
+    flower.style.setProperty('--size', `${21 + (index * 11) % 13}px`);
+    for (let i = 0; i < 10; i++) {
+      const petal = document.createElement('i');
+      petal.style.setProperty('--turn', `${i * 36}deg`);
+      blossom.append(petal);
+    }
+    flower.append(blossom);
+    garden.append(flower);
+  }
+}
+
+async function refreshCalendar() {
+  if (!identity || !connected) return;
+  const refresh = ++refreshVersion;
+  clearTimeout(timer);
+  const estimatedTime = Date.now() + clockOffset;
+  const currentDays = days.filter((day) => timing[day] <= estimatedTime);
+  timer = setTimeout(refreshCalendar, nextRefresh(timing, estimatedTime));
+  const results = await Promise.allSettled(currentDays.map((day) => api.read(`publications/${day}/revision`)));
+  if (refresh !== refreshVersion || !identity || !connected) return;
+  const newlyAvailable = [];
+  let interrupted = false;
+  for (const [index, response] of results.entries()) {
+    const day = currentDays[index];
+    if (response.status === 'fulfilled') {
+      if (response.value) {
+        if (!available.has(day)) newlyAvailable.push(day);
+        available.add(day);
+        pendingDays.delete(day);
+      } else {
+        available.delete(day);
+        pendingDays.add(day);
+      }
+    } else if (String(response.reason?.code || response.reason?.message).toLowerCase().includes('permission')) {
+      // La estimación puede preceder por poco al reloj de autorización de Firebase.
+      if (Date.now() + clockOffset - timing[day] < 5_000) {
+        clearTimeout(timer);
+        timer = setTimeout(refreshCalendar, 500);
+      }
+    } else {
+      interrupted = true;
+    }
+  }
+  renderCalendar();
+  calendarStatus.textContent = interrupted ? 'No se pudieron comprobar todos los sobres. Volveremos a intentarlo.' : '';
+  if (activeView === 'calendar' && newlyAvailable.length) {
+    byId('calendar-announcement').textContent = newlyAvailable.length === 1
+      ? `El sobre del ${dayLabel(newlyAvailable[0])} está disponible.`
+      : `${newlyAvailable.length} sobres disponibles.`;
+  }
+}
+
+async function openEnvelope(day, button) {
+  if (!identity || !available.has(day)) return;
+  const session = sessionVersion;
+  const request = ++letterVersion;
+  button.classList.add('is-opening');
+  button.setAttribute('aria-busy', 'true');
+  const animation = new Promise((resolve) => setTimeout(resolve, motion.matches ? 0 : 360));
+  try {
+    const [letter] = await Promise.all([api.read(`publications/${day}/details`), animation]);
+    if (request !== letterVersion || session !== sessionVersion || activeView !== 'calendar') return;
+    if (!letter) throw new Error('missing letter');
+    showLetter(day, letter, (id) => api.read(`publications/${day}/media/${id}`));
+    readDays.add(day);
+    try {
+      localStorage.setItem(storageKey(identity.uid), JSON.stringify([...readDays]));
+    } catch {
+      // La lectura sigue visible durante esta sesión si el navegador restringe el almacenamiento.
+    }
+    renderCalendar();
+  } catch {
+    if (request === letterVersion && session === sessionVersion) {
+      calendarStatus.textContent = 'No se pudo abrir la carta. Inténtalo otra vez.';
+      refreshCalendar();
+    }
+  } finally {
+    button.classList.remove('is-opening');
+    button.removeAttribute('aria-busy');
+  }
+}
+
+function showLetter(day, letter, loadMedia, preview = false) {
+  clearLetter();
+  const version = letterVersion;
+  const special = day === '24';
+  letterDialog.classList.toggle('finale-letter', special);
+  letterDialog.querySelector('.letter-ornament').textContent = special ? '✦' : '✧';
+  byId('letter-date').textContent = `${preview ? 'Vista previa · ' : ''}${dayLabel(day)}`;
+  byId('letter-title').textContent = letter.title || (special ? 'La sorpresa del día 24' : `Carta del día ${Number(day)}`);
+  byId('letter-body').textContent = letter.body || '';
+  const voucher = byId('letter-voucher');
+  voucher.hidden = !letter.voucher;
+  voucher.querySelector('p').textContent = letter.voucher || '';
+  for (const [id, file] of Object.entries(letter.attachments || {})) {
+    const li = document.createElement('li');
+    const action = document.createElement('button');
+    action.className = 'button secondary';
+    action.type = 'button';
+    action.textContent = `Abrir ${file.name}`;
+    action.addEventListener('click', async () => {
+      action.disabled = true;
+      byId('letter-status').textContent = 'Cargando archivo…';
+      try {
+        const base64 = await loadMedia(id);
+        if (version !== letterVersion) return;
+        const blob = mediaBlob(base64, file.type, file.size);
+        const url = URL.createObjectURL(blob);
+        objectUrls.add(url);
+        const kind = file.type.split('/')[0];
+        const player = document.createElement(kind === 'image' ? 'img' : kind);
+        if (kind === 'image') {
+          player.alt = file.name;
+        } else {
+          player.controls = true;
+          player.preload = 'metadata';
+          player.setAttribute('playsinline', '');
+          player.setAttribute('aria-label', file.name);
+        }
+        player.src = url;
+        player.addEventListener('error', () => {
+          if (version === letterVersion) byId('letter-status').textContent = 'Este navegador no pudo reproducir el archivo.';
+        });
+        action.replaceWith(player);
+        byId('letter-status').textContent = '';
+      } catch {
+        if (version !== letterVersion) return;
+        action.disabled = false;
+        byId('letter-status').textContent = 'No se pudo abrir el archivo. Si la carta cambió, vuelve a abrir el sobre.';
+      }
+    });
+    li.append(action);
+    byId('letter-files').append(li);
+  }
+  letterDialog.showModal();
+}
+
+byId('close-letter').addEventListener('click', () => letterDialog.close());
+letterDialog.addEventListener('close', () => {
+  if (!letterDialog.open) clearLetter();
+});
+byId('open-gift').addEventListener('click', () => showView('calendar'));
+byId('home').addEventListener('click', (event) => {
+  event.preventDefault();
+  if (identity && (activeView !== 'editor' || editor.canLeave())) showView('welcome');
+});
+byId('editor-link').addEventListener('click', () => {
+  if (identity?.role !== 'admin') return;
+  if (activeView === 'editor') {
+    if (editor.canLeave()) showView('calendar');
+  } else {
+    showView('editor');
+    editor.open();
+  }
+});
+byId('logout').addEventListener('click', async () => {
+  if (activeView === 'editor' && !editor.canLeave()) return;
+  try {
+    await api.logout();
+  } catch {
+    // Conserva la sesión si el navegador impide cerrarla y permite volver a intentarlo.
+    byId('logout').focus();
+  }
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) refreshCalendar();
+});
+window.addEventListener('focus', refreshCalendar);
+loginForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (!api) return;
+  loginButton.disabled = true;
+  loginStatus.textContent = 'Iniciando sesión…';
+  const fields = new FormData(loginForm);
+  try {
+    const result = await api.login(fields.get('email').trim(), fields.get('password'));
+    // Una credencial repetida puede devolver el mismo usuario sin emitir un nuevo evento.
+    if (!identity && loginStatus.textContent === 'Iniciando sesión…') changeSession(result.user);
+  } catch {
+    loginStatus.textContent = 'No se pudo iniciar sesión. Revisa tus datos y la conexión.';
+    loginButton.disabled = false;
+  }
+});
+
+async function start() {
+  if (!firebaseConfig) {
+    loginStatus.textContent = 'El acceso privado todavía está pendiente de configuración.';
+    return;
+  }
+  try {
+    const [{ connect }, configuration] = await Promise.all([import('./backend.js'), import('./firebase-config.js')]);
+    api = await connect(firebaseConfig, configuration.emulator);
+    api.onSession(changeSession);
+  } catch {
+    loginStatus.textContent = 'No se pudo conectar con Firebase. Vuelve a cargar la página para intentarlo.';
+  }
+}
+
+start();

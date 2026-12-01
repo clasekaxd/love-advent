@@ -1,0 +1,7 @@
+node_modules/
+.firebase/
+firebase-debug.log*
+database-debug.log*
+test-results/
+playwright-report/
+*.private.json
