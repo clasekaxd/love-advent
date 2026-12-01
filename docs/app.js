@@ -1,9 +1,11 @@
 import { firebaseConfig } from './firebase-config.js';
 import { days, dayLabel, mediaBlob, nextRefresh } from './advent.js';
 import { createEditor } from './editor.js';
+import { createEventEditor } from './event-editor.js';
+import { elapsedRelationship, remainingTime } from './events.js';
 
 const byId = (id) => document.getElementById(id);
-const views = ['login', 'welcome', 'calendar', 'editor'];
+const views = ['login', 'welcome', 'calendar', 'editor', 'event-cover'];
 const loginForm = byId('login-form');
 const loginButton = loginForm.querySelector('button');
 const loginStatus = byId('login-status');
@@ -28,6 +30,11 @@ let pendingDays = new Set();
 let refreshVersion = 0;
 let letterVersion = 0;
 let subscriptions = [];
+let eventTimer;
+let countdownTimer;
+let releasedEvents = {};
+let eventPollBusy = false;
+let coverId;
 const objectUrls = new Set();
 
 const editor = createEditor({
@@ -35,6 +42,12 @@ const editor = createEditor({
   canEdit: () => identity?.role === 'admin',
   showLetter,
   onPublished: () => refreshCalendar(),
+});
+
+const eventEditor = createEventEditor({
+  getApi: () => api,
+  showLetter,
+  onPublished: () => refreshEvents(),
 });
 
 function showView(name, focus = true) {
@@ -62,6 +75,10 @@ function clearLetter() {
   byId('letter-voucher').querySelector('p').textContent = '';
   byId('letter-files').replaceChildren();
   byId('letter-status').textContent = '';
+  byId('event-countdown').hidden = true;
+  byId('event-countdown').textContent = '';
+  letterDialog.classList.remove('event-night-letter');
+  clearInterval(countdownTimer);
 }
 
 function resetSession() {
@@ -69,6 +86,14 @@ function resetSession() {
   subscriptions.forEach((unsubscribe) => unsubscribe());
   subscriptions = [];
   clearTimeout(timer);
+  clearTimeout(eventTimer);
+  clearInterval(countdownTimer);
+  releasedEvents = {};
+  eventPollBusy = false;
+  coverId = undefined;
+  byId('event-envelopes').replaceChildren();
+  byId('event-envelopes').hidden = true;
+  eventEditor.reset();
   refreshVersion++;
   timing = {};
   clockOffset = 0;
@@ -150,15 +175,16 @@ async function changeSession(user) {
       api.subscribe('.info/serverTimeOffset', (offset) => {
         if (version !== sessionVersion) return;
         clockOffset = Number(offset) || 0;
-        if (connected) refreshCalendar();
+        if (connected) { refreshCalendar(); refreshEvents(); }
       }),
       api.subscribe('.info/connected', (online) => {
         if (version !== sessionVersion) return;
         connected = online === true;
-        if (connected) refreshCalendar();
+        if (connected) { refreshCalendar(); refreshEvents(); }
         else calendarStatus.textContent = 'Conectando para comprobar los sobres…';
       }),
     ];
+    scheduleEventPoll();
   } catch {
     if (version !== sessionVersion) return;
     showView('login', false);
@@ -265,6 +291,105 @@ async function refreshCalendar() {
   }
 }
 
+function scheduleEventPoll() {
+  clearTimeout(eventTimer);
+  if (!identity || !connected) return;
+  eventTimer = setTimeout(async () => {
+    await refreshEvents();
+    scheduleEventPoll();
+  }, 10_000);
+}
+
+async function refreshEvents() {
+  if (!identity || !connected || eventPollBusy) return;
+  eventPollBusy = true;
+  const version = sessionVersion;
+  try {
+    const index = await api.releasedEvents(Date.now() + clockOffset - 1500);
+    if (version !== sessionVersion || !connected) return;
+    const valid = Object.entries(index || {}).filter(([, entry]) => Number.isFinite(entry?.releaseAt) && typeof entry.revision === 'string');
+    releasedEvents = Object.fromEntries(valid);
+    renderEvents();
+    if (!coverId && valid.length) {
+      // Only the authorized event details can designate the permanent cover.
+      const last = valid.sort((a, b) => b[1].releaseAt - a[1].releaseAt)[0];
+      const details = await api.read(`eventPublications/${last[0]}/details`);
+      if (version === sessionVersion && connected && details?.presentation === 'cover') {
+        coverId = last[0];
+        await openCover(coverId, details);
+      }
+    } else if (coverId && activeView !== 'event-cover') {
+      await openCover(coverId);
+    }
+  } catch {
+    // A denied or interrupted query cannot reveal a hidden event.
+  } finally {
+    eventPollBusy = false;
+  }
+}
+
+function renderEvents() {
+  const box = byId('event-envelopes');
+  box.replaceChildren();
+  for (const [id, entry] of Object.entries(releasedEvents).sort((a, b) => a[1].releaseAt - b[1].releaseAt)) {
+    if (id === coverId) continue;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'event-envelope';
+    button.textContent = 'Una carta para ti ✦';
+    button.addEventListener('click', () => openEvent(id));
+    box.append(button);
+  }
+  box.hidden = !box.childElementCount;
+}
+
+async function openEvent(id) {
+  if (!identity || !connected || !releasedEvents[id]) return;
+  const version = sessionVersion;
+  try {
+    const details = await api.read(`eventPublications/${id}/details`);
+    if (version !== sessionVersion || !connected || !releasedEvents[id] || !details) return;
+    if (details.presentation === 'cover') {
+      coverId = id;
+      await openCover(id, details);
+      return;
+    }
+    showLetter('Una carta para ti', details, (file) => api.read(`eventPublications/${id}/media/${file}`));
+    const countdown = byId('event-countdown');
+    if (Number.isFinite(details.countdownTo)) {
+      countdown.hidden = false;
+      const update = () => { countdown.textContent = remainingTime(details.countdownTo, Date.now() + clockOffset); };
+      update();
+      countdownTimer = setInterval(update, 1000);
+    }
+    letterDialog.classList.toggle('event-night-letter', details.presentation === 'night');
+  } catch {
+    // The server can revoke or defer access; keep the event hidden if it does.
+    delete releasedEvents[id];
+    renderEvents();
+  }
+}
+
+async function openCover(id, details) {
+  if (!identity || !connected || !releasedEvents[id]) return;
+  const version = sessionVersion;
+  try {
+    const content = details || await api.read(`eventPublications/${id}/details`);
+    if (version !== sessionVersion || !connected || !content || content.presentation !== 'cover') return;
+    coverId = id;
+    byId('event-cover-title').textContent = content.title || '';
+    byId('event-cover-body').textContent = content.body || '';
+    showView('event-cover');
+    const update = () => { byId('relationship-time').textContent = elapsedRelationship(Date.now() + clockOffset, content.relationshipStart); };
+    update();
+    clearInterval(countdownTimer);
+    countdownTimer = setInterval(update, 60_000);
+    renderEvents();
+  } catch {
+    // No authorized details means no transition.
+  }
+}
+
 async function openEnvelope(day, button) {
   if (!identity || !available.has(day)) return;
   const session = sessionVersion;
@@ -301,7 +426,7 @@ function showLetter(day, letter, loadMedia, preview = false) {
   const special = day === '24';
   letterDialog.classList.toggle('finale-letter', special);
   letterDialog.querySelector('.letter-ornament').textContent = special ? '✦' : '✧';
-  byId('letter-date').textContent = `${preview ? 'Vista previa · ' : ''}${dayLabel(day)}`;
+  byId('letter-date').textContent = `${preview ? 'Vista previa · ' : ''}${days.includes(day) ? dayLabel(day) : day}`;
   byId('letter-title').textContent = letter.title || (special ? 'La sorpresa del día 24' : `Carta del día ${Number(day)}`);
   byId('letter-body').textContent = letter.body || '';
   const voucher = byId('letter-voucher');
@@ -354,6 +479,7 @@ byId('close-letter').addEventListener('click', () => letterDialog.close());
 letterDialog.addEventListener('close', () => {
   if (!letterDialog.open) clearLetter();
 });
+byId('back-to-calendar').addEventListener('click', () => showView('calendar'));
 byId('open-gift').addEventListener('click', () => showView('calendar'));
 byId('home').addEventListener('click', (event) => {
   event.preventDefault();
@@ -366,6 +492,7 @@ byId('editor-link').addEventListener('click', () => {
   } else {
     showView('editor');
     editor.open();
+    eventEditor.open();
   }
 });
 byId('logout').addEventListener('click', async () => {
@@ -378,9 +505,9 @@ byId('logout').addEventListener('click', async () => {
   }
 });
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) refreshCalendar();
+  if (!document.hidden) { refreshCalendar(); refreshEvents(); }
 });
-window.addEventListener('focus', refreshCalendar);
+window.addEventListener('focus', () => { refreshCalendar(); refreshEvents(); });
 loginForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   if (!api) return;
