@@ -1,0 +1,182 @@
+import { encodeFile, prepareLetter, validateRawFiles, verifyWrite } from './advent.js';
+
+export function createEventEditor({ getApi, showLetter, onPublished }) {
+  const section = document.getElementById('event-editor');
+  const menu = document.getElementById('event-editor-days');
+  const form = document.createElement('form');
+  const status = document.createElement('p');
+  let schedule = {};
+  let selected;
+  let attachments = [];
+  let dirty = false;
+  let busy = false;
+
+  form.className = 'editor-form';
+  form.innerHTML = `<h2 id="event-form-title">Borrador</h2>
+    <label>Título<input name="title" maxlength="160"></label>
+    <label>Carta o recuerdo<textarea name="body" rows="7" maxlength="24000"></textarea></label>
+    <label>Vale <span class="optional">(opcional)</span><textarea name="voucher" rows="2" maxlength="4000"></textarea></label>
+    <label>Adjuntos<input name="files" type="file" multiple accept="image/jpeg,image/png,image/webp,image/gif,audio/mpeg,audio/mp4,audio/aac,audio/ogg,audio/wav,video/mp4,video/webm"></label>
+    <ul class="file-list"></ul><div class="editor-actions"><button class="button" type="submit">Guardar borrador</button><button class="button secondary" type="button" data-action="preview">Previsualizar</button><button class="button secondary" type="button" data-action="publish">Publicar versión</button></div>`;
+  status.className = 'message';
+  status.setAttribute('role', 'status');
+  form.append(status);
+  section.append(form);
+  const filesInput = form.elements.files;
+  const list = form.querySelector('ul');
+
+  const fields = () => Object.fromEntries(['title', 'body', 'voucher'].map((name) => [name, form.elements[name].value.trim()]));
+  const label = (id) => schedule[id]?.label || 'Evento';
+  const date = (id) => new Date(schedule[id].releaseAt).toLocaleString('es-ES', { timeZone: 'Europe/Madrid', dateStyle: 'long', timeStyle: 'short' });
+  const enable = (value) => {
+    busy = !value;
+    form.querySelectorAll('input,textarea,button').forEach((item) => { item.disabled = !value; });
+    menu.querySelectorAll('button').forEach((item) => { item.disabled = !value; });
+  };
+  const renderFiles = () => {
+    list.replaceChildren();
+    for (const file of attachments) {
+      const row = document.createElement('li');
+      const name = document.createElement('span');
+      name.textContent = file.name;
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'text-button';
+      remove.textContent = 'Quitar';
+      remove.addEventListener('click', () => {
+        attachments = attachments.filter((item) => item.id !== file.id);
+        dirty = true;
+        renderFiles();
+      });
+      row.append(name, remove);
+      list.append(row);
+    }
+  };
+
+  async function select(id) {
+    if (busy || (dirty && !confirm('¿Salir de este borrador sin guardar?'))) return;
+    selected = id;
+    dirty = false;
+    attachments = [];
+    form.reset();
+    renderFiles();
+    enable(false);
+    status.textContent = 'Cargando borrador…';
+    try {
+      const details = await getApi().read(`eventDrafts/${id}/details`);
+      for (const name of ['title', 'body', 'voucher']) form.elements[name].value = details?.[name] || '';
+      attachments = Object.entries(details?.attachments || {}).map(([fileId, info]) => ({ id: fileId, ...info }));
+      renderFiles();
+      form.querySelector('h2').textContent = label(id);
+      menu.querySelectorAll('button').forEach((button) => button.setAttribute('aria-current', String(button.dataset.id === id)));
+      status.textContent = `Apertura programada para ${date(id)}.`;
+    } catch {
+      status.textContent = 'No se pudo cargar el borrador.';
+    } finally {
+      enable(true);
+    }
+  }
+
+  async function open() {
+    enable(false);
+    status.textContent = 'Cargando eventos…';
+    try {
+      schedule = await getApi().read('eventSchedule') || {};
+      menu.replaceChildren();
+      for (const [id, info] of Object.entries(schedule).sort((a, b) => a[1].releaseAt - b[1].releaseAt)) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.id = id;
+        button.textContent = info.label || 'Evento';
+        button.addEventListener('click', () => select(id));
+        menu.append(button);
+      }
+      section.hidden = !menu.childElementCount;
+      status.textContent = section.hidden ? '' : 'Selecciona un evento.';
+      enable(true);
+    } catch {
+      section.hidden = true;
+    }
+  }
+
+  filesInput.addEventListener('change', async () => {
+    const files = [...filesInput.files];
+    filesInput.value = '';
+    if (!selected || !files.length) return;
+    try {
+      validateRawFiles([...attachments, ...files]);
+      enable(false);
+      status.textContent = 'Comprobando adjuntos…';
+      const encoded = [];
+      for (const file of files) encoded.push(await encodeFile(file));
+      attachments.push(...encoded);
+      dirty = true;
+      renderFiles();
+      status.textContent = '';
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      enable(true);
+    }
+  });
+  form.addEventListener('input', (event) => {
+    if (event.target !== filesInput) dirty = true;
+  });
+
+  async function save(publish) {
+    if (!selected || busy) return;
+    const id = selected;
+    const api = getApi();
+    enable(false);
+    status.textContent = publish ? 'Confirmando publicación…' : 'Guardando borrador…';
+    try {
+      const complete = [];
+      for (const file of attachments) complete.push({
+        ...file,
+        base64: file.base64 ?? await api.read(`eventDrafts/${id}/media/${file.id}`),
+      });
+      const { details, media } = prepareLetter({ ...fields(), presentation: schedule[id].presentation, ...(schedule[id].countdownTo ? { countdownTo: schedule[id].countdownTo } : {}), ...(schedule[id].relationshipStart ? { relationshipStart: schedule[id].relationshipStart } : {}) }, complete);
+      const draft = { details, media };
+      if (!publish || dirty) {
+        verifyWrite({ [`eventDrafts/${id}`]: draft });
+        await api.write(`eventDrafts/${id}`, draft);
+        dirty = false;
+      }
+      if (publish) {
+        const revision = crypto.randomUUID();
+        const releaseAt = schedule[id].releaseAt;
+        const publication = { revision, releaseAt, details, media };
+        verifyWrite({ [`eventPublications/${id}`]: publication });
+        await api.write(`eventPublications/${id}`, publication);
+        await api.write(`eventIndex/${id}`, { releaseAt, revision });
+        onPublished();
+      }
+      status.textContent = publish ? 'Publicación confirmada.' : 'Borrador guardado.';
+    } catch (error) {
+      status.textContent = error.code ? 'No se pudo completar. Comprueba la conexión e inténtalo otra vez.' : error.message;
+    } finally {
+      enable(true);
+    }
+  }
+
+  form.addEventListener('submit', (event) => { event.preventDefault(); save(false); });
+  form.querySelector('[data-action="preview"]').addEventListener('click', () => {
+    if (!selected || busy) return;
+    const id = selected;
+    const manifest = Object.fromEntries(attachments.map(({ id: fileId, name, size, type }) => [fileId, { name, size, type }]));
+    showLetter(label(id), { ...fields(), attachments: manifest }, (fileId) => {
+      const file = attachments.find((item) => item.id === fileId);
+      return file.base64 ?? getApi().read(`eventDrafts/${id}/media/${fileId}`);
+    }, true);
+  });
+  form.querySelector('[data-action="publish"]').addEventListener('click', () => {
+    if (!selected || busy) return;
+    if (!fields().body && !fields().voucher && !attachments.length) {
+      status.textContent = 'Añade contenido antes de publicar.';
+      return;
+    }
+    if (confirm(`Publicar esta versión con apertura el ${date(selected)}?`)) save(true);
+  });
+
+  return { open, reset: () => { section.hidden = true; schedule = {}; selected = undefined; attachments = []; dirty = false; form.reset(); } };
+}

@@ -59,6 +59,7 @@
         <p id="calendar-announcement" class="sr-only" aria-live="polite"></p>
       </header>
       <ol id="envelopes" class="envelopes"></ol>
+      <div id="event-envelopes" class="event-envelopes" hidden></div>
       <section class="garden" aria-labelledby="garden-title">
         <div class="garden-copy">
           <p class="eyebrow" aria-hidden="true">✧</p>
@@ -70,12 +71,17 @@
       <p class="dedication" id="dedication"></p>
     </section>
 
+    <section id="event-cover-view" class="event-cover" hidden aria-labelledby="event-cover-title">
+      <div class="night-sky" aria-hidden="true"><div class="moon"></div><span class="sky-star">✦</span><span class="sky-star">✧</span><span class="turtle">🐢</span></div>
+      <div class="cover-copy"><h1 id="event-cover-title" tabindex="-1"></h1><p id="event-cover-body"></p><p id="relationship-time"></p><button id="back-to-calendar" class="button secondary" type="button">Ver las cartas</button></div>
+    </section>
     <section id="editor-view" class="editor page-width" aria-labelledby="editor-title" hidden>
       <header class="section-header">
         <p class="eyebrow"><span aria-hidden="true">✦</span> LOVE ADVENT</p>
         <h1 id="editor-title" tabindex="-1">Editor de sorpresas</h1>
       </header>
       <div class="editor-layout">
+        <section id="event-editor" class="event-editor" hidden aria-label="Eventos programados"><h2>Eventos programados</h2><div id="event-editor-days"></div></section>
         <nav class="day-menu" aria-label="Días del calendario"><ol id="editor-days"></ol></nav>
         <form id="editor-form" class="editor-form">
           <div class="editor-heading"><h2 id="draft-title"></h2><p id="draft-publication"></p></div>
@@ -108,6 +114,7 @@
       <div id="letter-voucher" class="voucher" hidden><h3>Un vale para dos</h3><p></p></div>
       <ul id="letter-files" class="letter-files"></ul>
       <p id="letter-status" class="message" role="status"></p>
+      <p id="event-countdown" class="event-countdown" hidden></p>
     </div>
   </dialog>
 

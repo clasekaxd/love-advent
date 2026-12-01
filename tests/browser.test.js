@@ -139,6 +139,8 @@ for (const [engine, browserType, viewport] of [
         },
       }));
       await page.goto(frontend.url);
+      await page.waitForTimeout(500);
+      if (errors.length) throw new Error(errors.join(" | "));
       await assertNoOverflow(page);
       await page.getByLabel('Nombre de usuario').fill(`${reader.username}@loveadvent.example`);
       await page.getByLabel('Contraseña').fill(examplePassword);
@@ -216,18 +218,18 @@ for (const [engine, browserType, viewport] of [
         await reopened.getByRole('button', { name: '3 de diciembre de 2026', exact: true }).click();
         await reopened.getByRole('button', { name: 'Programar', exact: true }).click();
         await reopened.getByText('Añade una carta, un vale o un archivo antes de programar.').waitFor();
-        await reopened.getByLabel('Título').fill('Solo en pruebas');
-        await reopened.getByLabel('Carta o recuerdo').fill('Contenido de prueba del editor');
+        await reopened.locator('#editor-form').getByLabel('Título').fill('Solo en pruebas');
+        await reopened.locator('#editor-form').getByLabel('Carta o recuerdo').fill('Contenido de prueba del editor');
         await reopened.locator('#attachments').setInputFiles({
           name: 'archivo.wav',
           mimeType: 'audio/wav',
           buffer: await readFile(resolve('tests/fixtures/clip.wav')),
         });
         await reopened.getByText('archivo.wav', { exact: true }).waitFor();
-        await reopened.getByRole('button', { name: 'Previsualizar' }).click();
+        await reopened.locator('#editor-form').getByRole('button', { name: 'Previsualizar' }).click();
         await reopened.getByRole('dialog').getByText('Contenido de prueba del editor').waitFor();
         await reopened.getByRole('button', { name: 'Cerrar carta' }).click();
-        await reopened.getByRole('button', { name: 'Guardar borrador' }).click();
+        await reopened.locator('#editor-form').getByRole('button', { name: 'Guardar borrador' }).click();
         await reopened.getByText('Borrador guardado.').waitFor();
         await reopened.getByRole('button', { name: 'Programar', exact: true }).click();
         await reopened.getByRole('button', { name: 'Confirmar', exact: true }).click();
