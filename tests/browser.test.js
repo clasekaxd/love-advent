@@ -199,8 +199,10 @@ for (const [engine, browserType, viewport] of [
             document.getElementById('event-countdown').textContent = 'Cuenta atrás · 0d 00h 12m 34s';
             const dialog = document.getElementById('letter-dialog'); dialog.classList.add('event-surprise-letter'); dialog.showModal();
           });
+          await page.waitForTimeout(1100);
           await capture('carta-abierta-y-cuenta-atras-ficticia', false);
           await page.evaluate(() => document.getElementById('letter-dialog').classList.add('event-night-letter'));
+          await page.waitForTimeout(1100);
           await capture('celebracion-nocturna-ficticia', false);
           await page.evaluate(() => {
             document.getElementById('letter-dialog').close();
