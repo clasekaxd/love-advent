@@ -5,6 +5,7 @@ export function createEventEditor({ getApi, showLetter, onPublished }) {
   const menu = document.getElementById('event-editor-days');
   const form = document.createElement('form');
   const status = document.createElement('p');
+  const create = document.createElement('button');
   let schedule = {};
   let selected;
   let attachments = [];
@@ -22,6 +23,10 @@ export function createEventEditor({ getApi, showLetter, onPublished }) {
   status.setAttribute('role', 'status');
   form.append(status);
   section.append(form);
+  create.type = 'button';
+  create.className = 'button secondary';
+  create.textContent = 'Crear evento';
+  section.insertBefore(create, form);
   const filesInput = form.elements.files;
   const list = form.querySelector('ul');
 
@@ -82,6 +87,16 @@ export function createEventEditor({ getApi, showLetter, onPublished }) {
     status.textContent = 'Cargando eventos…';
     try {
       schedule = await getApi().read('eventSchedule') || {};
+      const used = new Set(Object.values(schedule).map((item) => item.slot).filter(Boolean));
+      for (const [id, info] of Object.entries(schedule).sort((a, b) => a[1].releaseAt - b[1].releaseAt)) {
+        if (info.slot) continue;
+        const slot = ['01', '02', '03'].find((candidate) => !used.has(candidate));
+        if (!slot) break;
+        info.slot = slot;
+        info.state ||= 'draft';
+        await getApi().write(`eventSchedule/${id}`, info);
+        used.add(slot);
+      }
       menu.replaceChildren();
       for (const [id, info] of Object.entries(schedule).sort((a, b) => a[1].releaseAt - b[1].releaseAt)) {
         const button = document.createElement('button');
@@ -90,6 +105,22 @@ export function createEventEditor({ getApi, showLetter, onPublished }) {
         button.textContent = info.label || 'Evento';
         button.addEventListener('click', () => select(id));
         menu.append(button);
+        if (info.state === 'published') {
+          const retire = document.createElement('button');
+          retire.type = 'button';
+          retire.textContent = 'Retirar';
+          retire.addEventListener('click', async () => {
+            if (!confirm('¿Retirar este evento?')) return;
+            try {
+              await getApi().publish({ [`eventSchedule/${id}/state`]: 'retired', [`eventDiscoveries/${info.slot}`]: null });
+              info.state = 'retired';
+              status.textContent = 'Evento retirado.';
+              onPublished();
+              open();
+            } catch { status.textContent = 'No se pudo retirar el evento.'; }
+          });
+          menu.append(retire);
+        }
       }
       section.hidden = !menu.childElementCount;
       status.textContent = section.hidden ? '' : 'Selecciona un evento.';
@@ -98,6 +129,23 @@ export function createEventEditor({ getApi, showLetter, onPublished }) {
       section.hidden = true;
     }
   }
+
+  create.addEventListener('click', async () => {
+    const releaseAt = Date.parse(prompt('Fecha y hora de apertura (ISO 8601 con zona horaria):') || '');
+    if (!Number.isFinite(releaseAt)) { status.textContent = 'Fecha no válida.'; return; }
+    const used = new Set(Object.values(schedule).map((item) => item.slot).filter(Boolean));
+    const slot = ['01', '02', '03'].find((candidate) => !used.has(candidate));
+    if (!slot) { status.textContent = 'No quedan posiciones disponibles.'; return; }
+    const id = crypto.randomUUID();
+    const info = { slot, releaseAt, state: 'draft', kind: 'event', label: 'Evento', presentation: 'letter' };
+    try {
+      await getApi().write(`eventSchedule/${id}`, info);
+      await getApi().write(`eventDrafts/${id}`, { details: { title: '', body: '', voucher: '' }, media: {} });
+      schedule[id] = info;
+      await open();
+      await select(id);
+    } catch { status.textContent = 'No se pudo crear el evento.'; }
+  });
 
   filesInput.addEventListener('change', async () => {
     const files = [...filesInput.files];
@@ -148,7 +196,8 @@ export function createEventEditor({ getApi, showLetter, onPublished }) {
         const publication = { revision, releaseAt, details, media };
         verifyWrite({ [`eventPublications/${id}`]: publication });
         await api.write(`eventPublications/${id}`, publication);
-        await api.write(`eventIndex/${id}`, { releaseAt, revision });
+        await api.write(`eventSchedule/${id}/state`, 'published');
+        await api.write(`eventDiscoveries/${schedule[id].slot}`, { eventId: id, revision, releaseAt });
         onPublished();
       }
       status.textContent = publish ? 'Publicación confirmada.' : 'Borrador guardado.';

@@ -33,6 +33,7 @@ let subscriptions = [];
 let eventTimer;
 let countdownTimer;
 let releasedEvents = {};
+let readEvents = new Set();
 let eventPollBusy = false;
 let coverId;
 const objectUrls = new Set();
@@ -89,6 +90,7 @@ function resetSession() {
   clearTimeout(eventTimer);
   clearInterval(countdownTimer);
   releasedEvents = {};
+  readEvents = new Set();
   eventPollBusy = false;
   coverId = undefined;
   byId('event-envelopes').replaceChildren();
@@ -166,6 +168,7 @@ async function changeSession(user) {
     identity = { uid: user.uid, role };
     timing = dates;
     readDays = restoreRead(user.uid);
+    try { readEvents = new Set(JSON.parse(localStorage.getItem(`love-advent:events:${user.uid}`) || '[]')); } catch { readEvents = new Set(); }
     loginForm.reset();
     attachWelcome(welcome);
     byId('logout').hidden = false;
@@ -305,7 +308,7 @@ async function refreshEvents() {
   eventPollBusy = true;
   const version = sessionVersion;
   try {
-    const index = await api.releasedEvents(Date.now() + clockOffset - 1500);
+    const index = await api.releasedEvents();
     if (version !== sessionVersion || !connected) return;
     const valid = Object.entries(index || {}).filter(([, entry]) => Number.isFinite(entry?.releaseAt) && typeof entry.revision === 'string');
     releasedEvents = Object.fromEntries(valid);
@@ -336,7 +339,7 @@ function renderEvents() {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'event-envelope';
-    button.textContent = 'Una carta para ti ✦';
+    button.textContent = readEvents.has(id) ? 'Volver a leer ✦' : 'Una carta para ti ✦';
     button.addEventListener('click', () => openEvent(id));
     box.append(button);
   }
@@ -355,10 +358,17 @@ async function openEvent(id) {
       return;
     }
     showLetter('Una carta para ti', details, (file) => api.read(`eventPublications/${id}/media/${file}`));
+    readEvents.add(id);
+    try { localStorage.setItem(`love-advent:events:${identity.uid}`, JSON.stringify([...readEvents])); } catch {}
     const countdown = byId('event-countdown');
     if (Number.isFinite(details.countdownTo)) {
       countdown.hidden = false;
-      const update = () => { countdown.textContent = remainingTime(details.countdownTo, Date.now() + clockOffset); };
+      let advanced = false;
+      const update = () => {
+        const remaining = details.countdownTo - (Date.now() + clockOffset);
+        countdown.textContent = remainingTime(details.countdownTo, Date.now() + clockOffset);
+        if (remaining <= 0 && !advanced) { advanced = true; refreshEvents(); }
+      };
       update();
       countdownTimer = setInterval(update, 1000);
     }

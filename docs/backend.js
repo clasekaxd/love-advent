@@ -4,7 +4,7 @@ import {
   onAuthStateChanged, signInWithEmailAndPassword, signOut,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js';
 import {
-  getDatabase, connectDatabaseEmulator, ref, get, set, update, onValue, query, orderByChild, endAt, limitToFirst,
+  getDatabase, connectDatabaseEmulator, ref, get, set, update, onValue,
 } from 'https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js';
 
 export async function connect(config, emulator) {
@@ -21,7 +21,14 @@ export async function connect(config, emulator) {
     login: (email, password) => signInWithEmailAndPassword(auth, email, password),
     logout: () => signOut(auth),
     read: async (path) => (await get(ref(db, path))).val(),
-    releasedEvents: async (cutoff) => (await get(query(ref(db, 'eventIndex'), orderByChild('releaseAt'), endAt(cutoff), limitToFirst(3)))).val(),
+    releasedEvents: async () => {
+      const positions = await Promise.allSettled(['01', '02', '03'].map(async (slot) => {
+        const snapshot = await get(ref(db, `eventDiscoveries/${slot}`));
+        return snapshot.val();
+      }));
+      return positions.filter((result) => result.status === 'fulfilled' && result.value?.eventId)
+        .map((result) => result.value).reduce((events, item) => ({ ...events, [item.eventId]: item }), {});
+    },
     write: (path, value) => set(ref(db, path), value),
     publish: (updates) => update(ref(db), updates),
     subscribe: (path, callback) => onValue(ref(db, path), (snapshot) => callback(snapshot.val())),
