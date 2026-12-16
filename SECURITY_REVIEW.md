@@ -1,29 +1,29 @@
 # Revisión de seguridad de eventos
 
-Estado de esta rama: **bloqueada para despliegue**. Se añadió `tests/index-rule-diagnostic.test.js`, con reglas aisladas y datos falsos. El Emulator acepta auth+rol, `query.orderByChild`, `query.endAt != null` y `query.endAt == 1000`. Deniega `query.endAt == '1000'`, `query.endAt < 1001`, `query.endAt <= 1000` y `query.endAt <= now`. El diagnóstico localizó el fallo en operadores relacionales sobre el límite de consulta, no en autenticación ni en presencia del parámetro. Las ocho aserciones de diagnóstico pasaron porque reflejan estos resultados esperados; esto no corrige la consulta dinámica.
+> El diagnóstico inicial de `query.endAt` que sigue abajo es histórico. La integración activa ya usa posiciones individuales; sus resultados no describen el mecanismo desplegado por esta rama.
 
-La referencia oficial de condiciones documenta `query.endAt` como `string | number | boolean | null`, con límites derivados de la consulta. Esto es consistente con la igualdad numérica observada, pero el resultado relacional del Emulator difiere del comportamiento que necesita la regla. Referencias: https://firebase.google.com/docs/database/security/rules-conditions , https://firebase.google.com/docs/reference/security/database/ , https://firebase.google.com/docs/database/security/core-syntax . REST y `onValue` aún no se han comparado en esta ejecución. No reducir ni desplegar la regla hasta validar una arquitectura alternativa bajo SDK y REST.
+Estado de esta rama: no autorizada para despliegue hasta la aprobación final. Se añadió `tests/index-rule-diagnostic.test.js`, con reglas aisladas y datos falsos. El Emulator acepta auth+rol, `query.orderByChild`, `query.endAt != null` y `query.endAt == 1000`. Deniega `query.endAt == '1000'`, `query.endAt < 1001`, `query.endAt <= 1000` y `query.endAt <= now`. El diagnóstico localizó el fallo en operadores relacionales sobre el límite de consulta, no en autenticación ni en presencia del parámetro.
+
+En aquella fase, la referencia oficial de condiciones documentaba `query.endAt` como `string | number | boolean | null`, con límites derivados de la consulta. Esto era consistente con la igualdad numérica observada, pero el resultado relacional del Emulator difería del comportamiento que necesitaba la regla. Referencias: https://firebase.google.com/docs/database/security/rules-conditions , https://firebase.google.com/docs/reference/security/database/ , https://firebase.google.com/docs/database/security/core-syntax . La limitación se resolvió abandonando la consulta por rangos, no relajando las reglas.
 
 ## Modelo de acceso
 
-La cuenta lectora conoce únicamente el índice filtrado por la hora del servidor. Las rutas de calendario actuales siguen intactas. Las rutas nuevas de borradores y programación requieren rol administrador. Las publicaciones y adjuntos exigen fecha vencida, índice coherente y revisión vigente. La escritura del índice requiere que la publicación exista y coincida con la programación.
+La cuenta lectora comprueba individualmente tres posiciones genéricas; solo recibe las que Firebase autoriza según la hora del servidor. Las rutas de calendario actuales siguen intactas. Las rutas nuevas de borradores y programación requieren rol administrador. Las publicaciones y adjuntos exigen fecha vencida, posición coherente y revisión vigente.
 
 El SDK consulta el índice cada diez segundos mientras la conexión está activa, además de consultar al recuperar foco y conexión. La autorización se comprueba en Firebase. La fecha local solo determina cuándo volver a preguntar.
 
 ## Preparación privada de producción
 
-El archivo de configuración privada se entrega fuera del repositorio. Contiene tres identificadores UUID aleatorios, las fechas de apertura calculadas en Madrid y los borradores vacíos. Su importación deberá hacerse mediante una actualización parcial de las rutas nuevas. El contenido de las cartas se redactará desde el editor tras autorizar el despliegue.
+La configuración privada para producción no está versionada ni se generó en esta revisión. Cuando exista autorización de migración, se preparará fuera del repositorio con tres identificadores opacos, fechas y borradores vacíos. Su importación deberá limitarse a las rutas nuevas mediante una actualización parcial; el contenido se redactará desde el panel privado tras aprobar el despliegue.
 
 ## Límites
 
 La cuenta atrás mostrada después de abrir la primera carta permite deducir su fecha objetivo. El código estático revela que existe una función de eventos genéricos. Los datos personales de los eventos permanecen en Firebase. Los navegadores pueden conservar en memoria una carta ya descargada durante la sesión, como ocurre con las cartas existentes.
 
-## Pruebas ejecutadas
+## Resultados de diagnóstico inicial (históricos)
 
-- `npm test` con Emulator Suite: 8 superadas y 1 fallida. Pasaron las pruebas del calendario original y los flujos móviles en Chromium y WebKit. Falló la primera lectura autorizada del índice de eventos, por lo que las aserciones posteriores de esa prueba no se ejecutaron.
-- El archivo de prueba incluye casos para lecturas superiores, futuros, escritura de roles y publicaciones, y consultas SDK manipuladas. **No se consideran superados** hasta que la prueba completa termine correctamente.
-- Pendientes: pruebas REST con parámetros alternativos, instantes límite, reconexión y transición automática en navegador, auditoría de artefactos e historial. No se hicieron pruebas con cuentas ni base de datos de producción.
-- `npx playwright install --with-deps chromium webkit` descargó los navegadores pero la instalación de dependencias del sistema falló porque el contenedor no permite elevar a root (`su: Authentication failure`). Se añadió `.github/workflows/test.yml` para ejecutar la suite en GitHub Actions con `install --with-deps`; esta CI todavía no se ha ejecutado.
+- En la etapa de diagnóstico `npm test` registró 8 superadas y 1 fallida: falló la consulta basada en índice. Ese mecanismo ya no está en las reglas activas.
+- `npx playwright install --with-deps chromium webkit` descargó los navegadores pero la instalación de dependencias del sistema falló porque el contenedor no permite elevar a root (`su: Authentication failure`). La validación de WebKit se trasladó a GitHub Actions.
 
 ## Prototipo aislado de posiciones
 
@@ -37,6 +37,25 @@ Migración futura (no aplicada): mediante un administrador, respaldar los nodos 
 
 ## Auditoría funcional y visual
 
-El calendario base, inicio de sesión, roles, cartas, adjuntos bajo demanda, estados leídos y jardín ya existían y se conservaron. Se pulieron el sobre especial, estilos de carta nocturna, persistencia de apertura especial, contador permanente por años/meses/días/horas/minutos/segundos, edición privada de fechas Madrid/cuenta atrás/presentación/fecha de relación, creación de UUID y retirada atómica. Se añadieron capturas con datos de prueba en `test-artifacts/` para revisión móvil (390×844) y escritorio (1440×1000). Estas capturas usan los componentes DOM reales, pero las pantallas especiales se componen con contenido ficticio para revisión visual; las transiciones de fecha se validan en Emulator Suite por separado. WebKit sigue pendiente de CI: localmente falla por una librería del SO ausente; Chromium pasó. La CI completa todavía debe ejecutarse.
+El calendario base, inicio de sesión, roles, cartas, adjuntos bajo demanda, estados leídos y jardín se conservaron. Se pulieron las experiencias especiales, cuenta atrás, persistencia, portada permanente, contador, editor privado, previsualización y retirada atómica. Hay capturas visuales ficticias en `test-artifacts/` y capturas nuevas desde el flujo de navegador real contra el emulador.
 
-Pendiente: no se dispone todavía de pruebas de navegador end-to-end con el cambio de posición y transición especial en tiempo real; los tests de seguridad integrados y el test browser del calendario existente sí pasan. El contador calcula meses calendario en UTC sobre el timestamp configurado; para datos de pareja se debe almacenar la fecha de inicio como instante correcto de Europe/Madrid. Antes de publicar faltan smoke tests en CI para WebKit y una migración ensayada en proyecto Firebase de pruebas.
+El contador calcula meses calendario en UTC sobre el timestamp configurado; para producción debe almacenarse el instante correcto de Europe/Madrid. Una migración en proyecto Firebase de pruebas sigue siendo necesaria antes de publicar.
+
+## Validación final de navegador y CI
+
+La prueba de secuencia crea tres eventos ficticios con IDs aleatorios y desbloqueos reales del reloj del emulador separados por segundos. Verifica ausencia antes del instante y con el reloj local adelantado, que la cuenta atrás se oculte hasta abrir la carta, reconexión, aparición de la segunda experiencia sin recarga, transición automática al tercer evento, recuperación tras cerrar y reabrir el navegador, persistencia del estado leído y acceso a una carta previa del calendario original. La prueba se registra para Chromium y WebKit; solo Chromium puede arrancar localmente en este contenedor.
+
+Última ejecución local de `npm test` contra Auth y Database Emulator: **18 pasaron, 0 fallaron y 2 se omitieron por el filtro local de Chromium**. Pasaron el E2E original del calendario y el nuevo E2E de tres eventos en Chromium 390×844; el nuevo escenario congeló la pestaña con CDP durante el siguiente desbloqueo y recuperó la portada al reactivarla/enfocarla. El resto incluyó las pruebas existentes de reglas/REST, prototipo, contadores y validaciones de adjuntos.
+
+El API de GitHub mostró para el SHA anterior una ejecución `push` y una ejecución `pull_request`; ambas finalizaron correctamente. El estado combinado tradicional de commit no contenía estados, porque Actions aparece como workflow runs/checks. El log de CI confirma que instaló Chromium y WebKit y ejecutó la suite previa sin skips. La ejecución que incluye la nueva prueba aún depende de publicar el commit de esta revisión y consultar su run.
+
+## Revisión de datos locales y recursos públicos
+
+- `localStorage` contiene solo identificadores de días/eventos ya abiertos, para restaurar el indicador visual; no guarda contenido, fechas, títulos, medios ni metadatos de eventos futuros.
+- Firebase Authentication mantiene la sesión persistente del navegador. La app no registra service worker ni usa Cache API para contenido. El cliente no configura persistencia offline de Realtime Database en disco.
+- Cada posición se consulta por separado. Firebase deniega posiciones sin autorización; la interfaz omite esos resultados y no usa datos locales para conceder acceso.
+- Las búsquedas de archivos y commits de esta rama no encontraron las fechas especiales reales ni textos personales en fuentes, fixtures o artefactos. Las fixtures/capturas son ficticias.
+- `docs/firebase-config.js` contiene configuración web pública necesaria para conectar el frontend a Firebase. La API key web y los identificadores del proyecto no son una credencial de administrador; la autorización depende de Authentication y las reglas. No hay claves privadas de servicio ni contraseñas en archivos versionados.
+- No se modificó Firebase de producción ni se hicieron solicitudes a su base de datos durante esta validación.
+
+La guía de migración, respaldo, orden de aplicación y reversión está en [`docs/PRODUCTION_MIGRATION.md`](docs/PRODUCTION_MIGRATION.md). La capacidad sigue limitada a tres posiciones; ampliarla exige cambiar y volver a probar las reglas y el conjunto fijo de probes.
