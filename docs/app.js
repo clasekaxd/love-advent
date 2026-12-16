@@ -339,6 +339,7 @@ function renderEvents() {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'event-envelope';
+    button.dataset.eventId = id;
     button.textContent = readEvents.has(id) ? 'Volver a leer ✦' : 'Una carta para ti ✦';
     button.addEventListener('click', () => openEvent(id));
     box.append(button);
@@ -350,6 +351,11 @@ async function openEvent(id) {
   if (!identity || !connected || !releasedEvents[id]) return;
   const version = sessionVersion;
   try {
+    const envelope = [...byId('event-envelopes').querySelectorAll('button')].find((item) => item.dataset.eventId === id);
+    if (envelope) {
+      envelope.classList.add('is-opening');
+      await new Promise((resolve) => setTimeout(resolve, motion.matches ? 0 : 520));
+    }
     const details = await api.read(`eventPublications/${id}/details`);
     if (version !== sessionVersion || !connected || !releasedEvents[id] || !details) return;
     if (details.presentation === 'cover') {
@@ -393,7 +399,7 @@ async function openCover(id, details) {
     const update = () => { byId('relationship-time').textContent = elapsedRelationship(Date.now() + clockOffset, content.relationshipStart); };
     update();
     clearInterval(countdownTimer);
-    countdownTimer = setInterval(update, 60_000);
+    countdownTimer = setInterval(update, 1000);
     renderEvents();
   } catch {
     // No authorized details means no transition.
@@ -432,9 +438,17 @@ async function openEnvelope(day, button) {
 
 function showLetter(day, letter, loadMedia, preview = false) {
   clearLetter();
+  if (preview && letter.presentation === 'cover') {
+    byId('event-cover-title').textContent = letter.title || 'Vista previa';
+    byId('event-cover-body').textContent = letter.body || '';
+    showView('event-cover');
+    return;
+  }
   const version = letterVersion;
   const special = day === '24';
   letterDialog.classList.toggle('finale-letter', special);
+  letterDialog.classList.toggle('event-night-letter', letter.presentation === 'night');
+  letterDialog.classList.toggle('event-surprise-letter', !days.includes(day));
   letterDialog.querySelector('.letter-ornament').textContent = special ? '✦' : '✧';
   byId('letter-date').textContent = `${preview ? 'Vista previa · ' : ''}${days.includes(day) ? dayLabel(day) : day}`;
   byId('letter-title').textContent = letter.title || (special ? 'La sorpresa del día 24' : `Carta del día ${Number(day)}`);
@@ -483,6 +497,11 @@ function showLetter(day, letter, loadMedia, preview = false) {
     byId('letter-files').append(li);
   }
   letterDialog.showModal();
+  const countdown = byId('event-countdown');
+  if (Number.isFinite(letter.countdownTo)) {
+    countdown.hidden = false;
+    countdown.textContent = `Cuenta atrás · ${remainingTime(letter.countdownTo, Date.now() + clockOffset)}`;
+  }
 }
 
 byId('close-letter').addEventListener('click', () => letterDialog.close());

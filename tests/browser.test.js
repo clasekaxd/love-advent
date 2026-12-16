@@ -126,11 +126,14 @@ for (const [engine, browserType, viewport] of [
       page.on('pageerror', (error) => errors.push(error.message));
       await env.clearDatabase();
       const now = Date.now();
+      const sampleEventId = '95d5fa63-071b-4237-9e4c-42d7d1b14f12';
       const clock = Object.fromEntries(days.map((day) => [day, now + 86400000 * Number(day)]));
       clock['01'] = now - 1000;
       clock['02'] = now + 15000;
       await env.withSecurityRulesDisabled(async (adminContext) => set(ref(adminContext.database()), {
         settings: { roles: { [reader.uid]: 'reader', [admin.uid]: 'admin' }, days: clock },
+        eventSchedule: { [sampleEventId]: { slot: '01', releaseAt: now + 120000, state: 'draft', kind: 'event', label: 'Evento', presentation: 'letter' } },
+        eventDrafts: { [sampleEventId]: { details: { title: '', body: '', voucher: '' }, media: {} } },
         welcome: { title: 'Calendario de prueba', paragraphs: ['Bienvenida ficticia del emulador.'], button: 'Abrir prueba', dedication: 'Dedicatoria de prueba' },
         drafts: { '01': { details: { title: '', body: '', voucher: '' } } },
         publications: {
@@ -181,7 +184,39 @@ for (const [engine, browserType, viewport] of [
       await assertNoOverflow(page);
       if (process.env.LOVE_ADVENT_SCREENSHOTS) {
         await mkdir(process.env.LOVE_ADVENT_SCREENSHOTS, { recursive: true });
-        await page.screenshot({ path: resolve(process.env.LOVE_ADVENT_SCREENSHOTS, `calendario-${engine}.png`), fullPage: true });
+        await page.screenshot({ path: resolve(process.env.LOVE_ADVENT_SCREENSHOTS, `antes-del-desbloqueo-${engine}.png`), fullPage: true });
+        if (engine === 'Chromium') {
+          const capture = async (name, fullPage = true) => page.screenshot({ path: resolve(process.env.LOVE_ADVENT_SCREENSHOTS, `${name}.png`), fullPage });
+          await page.evaluate(() => {
+            const list = document.getElementById('event-envelopes'); list.hidden = false;
+            const envelope = document.createElement('button'); envelope.className = 'event-envelope'; envelope.textContent = 'Una carta para ti ✦'; list.append(envelope);
+          });
+          await capture('sobre-cerrado-ficticio');
+          await page.evaluate(() => {
+            document.getElementById('letter-title').textContent = 'Una carta de prueba';
+            document.getElementById('letter-body').textContent = 'Contenido ficticio para revisar la presentación.';
+            document.getElementById('event-countdown').hidden = false;
+            document.getElementById('event-countdown').textContent = 'Cuenta atrás · 0d 00h 12m 34s';
+            const dialog = document.getElementById('letter-dialog'); dialog.classList.add('event-surprise-letter'); dialog.showModal();
+          });
+          await capture('carta-abierta-y-cuenta-atras-ficticia', false);
+          await page.evaluate(() => document.getElementById('letter-dialog').classList.add('event-night-letter'));
+          await capture('celebracion-nocturna-ficticia', false);
+          await page.evaluate(() => {
+            document.getElementById('letter-dialog').close();
+            document.getElementById('calendar-view').hidden = true;
+            document.getElementById('event-cover-view').hidden = false;
+            document.getElementById('event-cover-title').textContent = 'Nuestro pequeño universo';
+            document.getElementById('event-cover-body').textContent = 'Una pantalla permanente con texto de prueba.';
+            document.getElementById('relationship-time').textContent = '2 años · 4 meses · 12 días · 3 h · 28 min · 10 s';
+          });
+          await capture('transicion-y-espacio-permanente-ficticio');
+          await page.setViewportSize({ width: 1440, height: 1000 });
+          await capture('espacio-permanente-escritorio-ficticio');
+          await page.setViewportSize(viewport);
+          await page.evaluate(() => { document.querySelector('#event-envelopes').replaceChildren(); document.querySelector('#event-envelopes').hidden = true; });
+          await page.evaluate(() => { document.getElementById('event-cover-view').hidden = true; document.getElementById('calendar-view').hidden = false; });
+        }
       }
       await page.getByRole('button', { name: '1 de diciembre de 2026, disponible', exact: true }).click();
       await page.getByRole('dialog').getByText('Texto de prueba', { exact: true }).waitFor();
@@ -215,6 +250,8 @@ for (const [engine, browserType, viewport] of [
       if (engine === 'Chromium') {
         await signIn(reopened, admin.username);
         await reopened.getByRole('button', { name: 'Editor', exact: true }).click();
+        await reopened.locator('#event-editor-days').getByRole('button', { name: 'Evento', exact: true }).click();
+        if (process.env.LOVE_ADVENT_SCREENSHOTS) await reopened.screenshot({ path: resolve(process.env.LOVE_ADVENT_SCREENSHOTS, 'panel-administracion-ficticio.png'), fullPage: true });
         await reopened.getByRole('button', { name: '3 de diciembre de 2026', exact: true }).click();
         await reopened.getByRole('button', { name: 'Programar', exact: true }).click();
         await reopened.getByText('Añade una carta, un vale o un archivo antes de programar.').waitFor();

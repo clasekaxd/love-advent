@@ -14,6 +14,10 @@ export function createEventEditor({ getApi, showLetter, onPublished }) {
 
   form.className = 'editor-form';
   form.innerHTML = `<h2 id="event-form-title">Borrador</h2>
+    <label>Apertura · hora de Madrid<input name="releaseAt" type="datetime-local" required></label>
+    <label>Experiencia<select name="presentation"><option value="letter">Carta sorpresa</option><option value="night">Celebración nocturna</option><option value="cover">Espacio permanente</option></select></label>
+    <label>Cuenta atrás hasta<input name="countdownTo" type="datetime-local"></label>
+    <label>Inicio del contador de relación<input name="relationshipStart" type="datetime-local"></label>
     <label>Título<input name="title" maxlength="160"></label>
     <label>Carta o recuerdo<textarea name="body" rows="7" maxlength="24000"></textarea></label>
     <label>Vale <span class="optional">(opcional)</span><textarea name="voucher" rows="2" maxlength="4000"></textarea></label>
@@ -31,6 +35,16 @@ export function createEventEditor({ getApi, showLetter, onPublished }) {
   const list = form.querySelector('ul');
 
   const fields = () => Object.fromEntries(['title', 'body', 'voucher'].map((name) => [name, form.elements[name].value.trim()]));
+  const madridParts = (value) => Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(value)).filter((part) => part.type !== 'literal').map((part) => [part.type, part.value]));
+  const toLocalInput = (value) => { if (!value) return ''; const p = madridParts(value); return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`; };
+  const fromLocalInput = (value) => {
+    if (!value) return null;
+    const [date, time] = value.split('T');
+    const candidate = Date.parse(`${date}T${time}:00Z`);
+    const p = madridParts(candidate);
+    const represented = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute);
+    return candidate - (represented - candidate);
+  };
   const label = (id) => schedule[id]?.label || 'Evento';
   const date = (id) => new Date(schedule[id].releaseAt).toLocaleString('es-ES', { timeZone: 'Europe/Madrid', dateStyle: 'long', timeStyle: 'short' });
   const enable = (value) => {
@@ -70,6 +84,10 @@ export function createEventEditor({ getApi, showLetter, onPublished }) {
     try {
       const details = await getApi().read(`eventDrafts/${id}/details`);
       for (const name of ['title', 'body', 'voucher']) form.elements[name].value = details?.[name] || '';
+      form.elements.releaseAt.value = toLocalInput(schedule[id].releaseAt);
+      form.elements.countdownTo.value = toLocalInput(details?.countdownTo);
+      form.elements.relationshipStart.value = toLocalInput(details?.relationshipStart);
+      form.elements.presentation.value = details?.presentation || schedule[id].presentation || 'letter';
       attachments = Object.entries(details?.attachments || {}).map(([fileId, info]) => ({ id: fileId, ...info }));
       renderFiles();
       form.querySelector('h2').textContent = label(id);
@@ -178,12 +196,20 @@ export function createEventEditor({ getApi, showLetter, onPublished }) {
     enable(false);
     status.textContent = publish ? 'Confirmando publicación…' : 'Guardando borrador…';
     try {
+      const releaseAt = fromLocalInput(form.elements.releaseAt.value);
+      const countdownTo = fromLocalInput(form.elements.countdownTo.value);
+      const relationshipStart = fromLocalInput(form.elements.relationshipStart.value);
+      const presentation = form.elements.presentation.value;
+      if (!Number.isFinite(releaseAt) || !schedule[id].slot || !['letter','night','cover'].includes(presentation) || (countdownTo && (!Number.isFinite(countdownTo) || countdownTo <= releaseAt)) || (relationshipStart && !Number.isFinite(relationshipStart))) throw new Error('Revisa la fecha, la posición y la experiencia.');
+      const updatedSchedule = { ...schedule[id], releaseAt, presentation };
+      await api.write(`eventSchedule/${id}`, updatedSchedule);
+      schedule[id] = updatedSchedule;
       const complete = [];
       for (const file of attachments) complete.push({
         ...file,
         base64: file.base64 ?? await api.read(`eventDrafts/${id}/media/${file.id}`),
       });
-      const { details, media } = prepareLetter({ ...fields(), presentation: schedule[id].presentation, ...(schedule[id].countdownTo ? { countdownTo: schedule[id].countdownTo } : {}), ...(schedule[id].relationshipStart ? { relationshipStart: schedule[id].relationshipStart } : {}) }, complete);
+      const { details, media } = prepareLetter({ ...fields(), presentation, ...(countdownTo ? { countdownTo } : {}), ...(relationshipStart ? { relationshipStart } : {}) }, complete);
       const draft = { details, media };
       if (!publish || dirty) {
         verifyWrite({ [`eventDrafts/${id}`]: draft });
@@ -213,7 +239,8 @@ export function createEventEditor({ getApi, showLetter, onPublished }) {
     if (!selected || busy) return;
     const id = selected;
     const manifest = Object.fromEntries(attachments.map(({ id: fileId, name, size, type }) => [fileId, { name, size, type }]));
-    showLetter(label(id), { ...fields(), attachments: manifest }, (fileId) => {
+    const previewData = { ...fields(), presentation: form.elements.presentation.value, countdownTo: fromLocalInput(form.elements.countdownTo.value), relationshipStart: fromLocalInput(form.elements.relationshipStart.value), attachments: manifest };
+    showLetter(label(id), previewData, (fileId) => {
       const file = attachments.find((item) => item.id === fileId);
       return file.base64 ?? getApi().read(`eventDrafts/${id}/media/${fileId}`);
     }, true);

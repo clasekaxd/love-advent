@@ -55,5 +55,5 @@ test('integrated positions protect events and make withdrawal atomic', async () 
 
 test('countdowns use authorized values supplied at runtime', () => {
   assert.equal(remainingTime(1000, 0), '0d 00h 00m 01s');
-  assert.equal(elapsedRelationship(86460000, 0), '1 días, 0 horas y 1 minutos');
+  assert.equal(elapsedRelationship(86460000, 0), '0 años · 0 meses · 1 días · 0 h · 1 min · 0 s');
 });
