@@ -47,7 +47,7 @@ La prueba de secuencia crea tres eventos ficticios con IDs aleatorios y desbloqu
 
 Última ejecución local de `npm test` contra Auth y Database Emulator: **18 pasaron, 0 fallaron y 2 se omitieron por el filtro local de Chromium**. Pasaron el E2E original del calendario y el nuevo E2E de tres eventos en Chromium 390×844; el nuevo escenario congeló la pestaña con CDP durante el siguiente desbloqueo y recuperó la portada al reactivarla/enfocarla. El resto incluyó las pruebas existentes de reglas/REST, prototipo, contadores y validaciones de adjuntos.
 
-El API de GitHub mostró para el SHA anterior una ejecución `push` y una ejecución `pull_request`; ambas finalizaron correctamente. El estado combinado tradicional de commit no contenía estados, porque Actions aparece como workflow runs/checks. El log de CI confirma que instaló Chromium y WebKit y ejecutó la suite previa sin skips. La ejecución que incluye la nueva prueba aún depende de publicar el commit de esta revisión y consultar su run.
+GitHub Actions registró para el commit E2E una ejecución `push` (#11) y otra `pull_request` (#12); ambas finalizaron correctamente. Cada una instaló Chromium y WebKit y ejecutó la suite completa: **20 pasaron, 0 fallaron y 0 se omitieron**, incluidos los dos E2E de secuencia. El estado combinado tradicional de commit no contenía estados porque estos resultados aparecen como workflow runs/checks.
 
 ## Revisión de datos locales y recursos públicos
 
