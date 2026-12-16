@@ -1,6 +1,29 @@
 # Guía de migración a producción
 
-Esta guía es un procedimiento futuro. No se ha aplicado a Firebase de producción. Ensaya primero cada paso en un proyecto de Firebase separado con datos ficticios.
+Esta guía es un procedimiento futuro y no se ha aplicado a Firebase de producción. El ensayo local aislado con Firebase Emulator está completado; cualquier ensayo alojado adicional debe hacerse en un proyecto separado con datos ficticios.
+
+## Ensayo aislado ejecutado
+
+El ensayo versionado está en `tests/migration-rehearsal.test.js`. Usa el proyecto demo `demo-love-advent` y Auth/Realtime Database Emulator en `127.0.0.1`; no usa `docs/firebase-config.js`, credenciales reales ni servicios de Firebase alojados. El fixture `tests/fixtures/legacy-calendar.rules.json` conserva las reglas del calendario anterior; los datos de inicio se generan en cada ejecución con roles ficticios, 24 días, 24 borradores vacíos y una carta anterior de prueba.
+
+El test exporta el árbol inicial a un JSON temporal, lee y compara la copia, aplica `database.rules.json` mediante el endpoint de reglas del Emulator, conserva la lectura del calendario anterior y publica tres eventos con identificadores aleatorios y fechas relativas. Comprueba los accesos antes/después de cada desbloqueo, retira todas las posiciones, restaura la copia y vuelve a las reglas anteriores. El JSON temporal se borra al terminar; no se conserva una copia ficticia como si fuera un respaldo de producción.
+
+Para repetir solo ese ensayo, con Node y dependencias instaladas:
+
+```sh
+npx firebase emulators:exec --project demo-love-advent --only auth,database "node --test tests/migration-rehearsal.test.js"
+```
+
+La suite `npm test` también lo ejecuta. Este ensayo comprueba el comportamiento aislado de reglas/datos en Emulator; no certifica el flujo de Firebase Console, IAM, facturación, despliegue de reglas en un backend alojado ni permisos reales de cuentas.
+
+Para una comprobación adicional en Firebase Cloud, el propietario tendría que:
+
+1. Crear un proyecto separado bajo el plan Spark, sin vincularlo a producción.
+2. Habilitar Authentication con Email/Password y crear una Realtime Database vacía en la región elegida.
+3. Crear dos usuarios exclusivamente ficticios para lector y administrador, sin reutilizar cuentas ni contraseñas de producción.
+4. Compartir únicamente el `projectId`, la URL de Realtime Database, la configuración web pública de esa app y los UIDs ficticios de prueba. No enviar contraseñas, tokens, claves de cuenta de servicio ni copias de datos personales.
+
+El ensayo local actual no requiere ese proyecto. Para una prueba hospedada, el propietario también tendría que ejecutar manualmente las operaciones privilegiadas de consola (importar el árbol ficticio, respaldarlo y publicar/revertir reglas); no hace falta conceder acceso a producción ni guardar credenciales en este repositorio. Ejecuta primero el ensayo local y no conectes el sitio publicado al proyecto de prueba.
 
 ## 1. Preparar una ventana de cambio
 

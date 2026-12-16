@@ -39,15 +39,21 @@ Migración futura (no aplicada): mediante un administrador, respaldar los nodos 
 
 El calendario base, inicio de sesión, roles, cartas, adjuntos bajo demanda, estados leídos y jardín se conservaron. Se pulieron las experiencias especiales, cuenta atrás, persistencia, portada permanente, contador, editor privado, previsualización y retirada atómica. Hay capturas visuales ficticias en `test-artifacts/` y capturas nuevas desde el flujo de navegador real contra el emulador.
 
-El contador calcula meses calendario en UTC sobre el timestamp configurado; para producción debe almacenarse el instante correcto de Europe/Madrid. Una migración en proyecto Firebase de pruebas sigue siendo necesaria antes de publicar.
+El contador calcula meses calendario en UTC sobre el timestamp configurado; para producción debe almacenarse el instante correcto de Europe/Madrid. El ensayo local de reglas/datos está completado; una validación adicional en Firebase Cloud solo es necesaria si se quiere verificar también Console/IAM del servicio alojado.
 
 ## Validación final de navegador y CI
 
 La prueba de secuencia crea tres eventos ficticios con IDs aleatorios y desbloqueos reales del reloj del emulador separados por segundos. Verifica ausencia antes del instante y con el reloj local adelantado, que la cuenta atrás se oculte hasta abrir la carta, reconexión, aparición de la segunda experiencia sin recarga, transición automática al tercer evento, recuperación tras cerrar y reabrir el navegador, persistencia del estado leído y acceso a una carta previa del calendario original. La prueba se registra para Chromium y WebKit; solo Chromium puede arrancar localmente en este contenedor.
 
-Última ejecución local de `npm test` contra Auth y Database Emulator: **18 pasaron, 0 fallaron y 2 se omitieron por el filtro local de Chromium**. Pasaron el E2E original del calendario y el nuevo E2E de tres eventos en Chromium 390×844; el nuevo escenario congeló la pestaña con CDP durante el siguiente desbloqueo y recuperó la portada al reactivarla/enfocarla. El resto incluyó las pruebas existentes de reglas/REST, prototipo, contadores y validaciones de adjuntos.
+Última ejecución local de `npm test` contra Auth y Database Emulator: **19 pasaron, 0 fallaron y 2 se omitieron por el filtro local de Chromium**. Pasaron el E2E original del calendario, el nuevo E2E de tres eventos en Chromium 390×844 y el ensayo de migración. El E2E congeló la pestaña con CDP durante el siguiente desbloqueo y recuperó la portada al reactivarla/enfocarla. El resto incluyó reglas/REST, prototipo, contadores y adjuntos.
 
 GitHub Actions registró para el commit E2E una ejecución `push` (#11) y otra `pull_request` (#12); ambas finalizaron correctamente. Cada una instaló Chromium y WebKit y ejecutó la suite completa: **20 pasaron, 0 fallaron y 0 se omitieron**, incluidos los dos E2E de secuencia. El estado combinado tradicional de commit no contenía estados porque estos resultados aparecen como workflow runs/checks.
+
+## Ensayo final de migración (Emulator)
+
+`tests/migration-rehearsal.test.js` pasó **1/1** cuando se ejecutó aisladamente. La suite completa la pasó también. El ensayo usa las reglas históricas de `main` como baseline y genera en tiempo de prueba roles/fechas ficticias, borradores vacíos y una carta original de compatibilidad. Verificó la copia temporal de toda la base ficticia, carga efectiva de las reglas nuevas, apertura de los tres eventos en secuencia, preservación de la carta anterior y los 24 días, retirada atómica de las posiciones y restauración del backup/reglas anteriores. La copia temporal se eliminó al terminar.
+
+Esto valida el procedimiento contra Emulator, no contra Firebase Cloud Console/IAM. No se conectó un proyecto Firebase alojado y no se requieren credenciales de producción.
 
 ## Revisión de datos locales y recursos públicos
 
