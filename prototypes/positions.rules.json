@@ -1,0 +1,35 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "schedule": {
+      "$event": { ".read": "auth != null && root.child('roles').child(auth.uid).val() == 'admin'", ".write": "auth != null && root.child('roles').child(auth.uid).val() == 'admin'" },
+      ".read": "auth != null && root.child('roles').child(auth.uid).val() == 'admin'",
+      ".write": "auth != null && root.child('roles').child(auth.uid).val() == 'admin'"
+    },
+    "drafts": {
+      "$event": { ".read": "auth != null && root.child('roles').child(auth.uid).val() == 'admin'", ".write": "auth != null && root.child('roles').child(auth.uid).val() == 'admin'" },
+      ".read": "auth != null && root.child('roles').child(auth.uid).val() == 'admin'",
+      ".write": "auth != null && root.child('roles').child(auth.uid).val() == 'admin'"
+    },
+    "positions": {
+      "$position": {
+        ".read": "auth != null && (root.child('roles').child(auth.uid).val() == 'reader' || root.child('roles').child(auth.uid).val() == 'admin') && data.child('eventId').isString() && root.child('schedule').child(data.child('eventId').val()).child('slot').val() == $position && root.child('schedule').child(data.child('eventId').val()).child('releaseAt').isNumber() && now >= root.child('schedule').child(data.child('eventId').val()).child('releaseAt').val() && root.child('schedule').child(data.child('eventId').val()).child('state').val() == 'published' && root.child('published').child(data.child('eventId').val()).child('revision').val() == data.child('revision').val()",
+        ".write": "auth != null && root.child('roles').child(auth.uid).val() == 'admin' && newData.child('eventId').isString() && root.child('schedule').child(newData.child('eventId').val()).child('slot').val() == $position && root.child('schedule').child(newData.child('eventId').val()).child('state').val() == 'published' && root.child('published').child(newData.child('eventId').val()).child('revision').val() == newData.child('revision').val()",
+        ".validate": "newData.hasChildren(['eventId','revision']) && newData.child('eventId').isString() && newData.child('revision').isString()"
+      },
+      ".read": false,
+      ".write": false
+    },
+    "published": {
+      "$event": {
+        "revision": { ".read": "auth != null && (root.child('roles').child(auth.uid).val() == 'admin' || (root.child('roles').child(auth.uid).val() == 'reader' && root.child('schedule').child($event).child('state').val() == 'published' && root.child('schedule').child($event).child('releaseAt').isNumber() && now >= root.child('schedule').child($event).child('releaseAt').val() && root.child('positions').child(root.child('schedule').child($event).child('slot').val()).child('eventId').val() == $event && root.child('positions').child(root.child('schedule').child($event).child('slot').val()).child('revision').val() == root.child('published').child($event).child('revision').val()))" },
+        "details": { ".read": "auth != null && (root.child('roles').child(auth.uid).val() == 'admin' || (root.child('roles').child(auth.uid).val() == 'reader' && root.child('schedule').child($event).child('state').val() == 'published' && root.child('schedule').child($event).child('releaseAt').isNumber() && now >= root.child('schedule').child($event).child('releaseAt').val() && root.child('positions').child(root.child('schedule').child($event).child('slot').val()).child('eventId').val() == $event && root.child('positions').child(root.child('schedule').child($event).child('slot').val()).child('revision').val() == root.child('published').child($event).child('revision').val()))" },
+        "media": { "$file": { ".read": "auth != null && (root.child('roles').child(auth.uid).val() == 'admin' || (root.child('roles').child(auth.uid).val() == 'reader' && root.child('schedule').child($event).child('state').val() == 'published' && root.child('schedule').child($event).child('releaseAt').isNumber() && now >= root.child('schedule').child($event).child('releaseAt').val() && root.child('positions').child(root.child('schedule').child($event).child('slot').val()).child('eventId').val() == $event && root.child('positions').child(root.child('schedule').child($event).child('slot').val()).child('revision').val() == root.child('published').child($event).child('revision').val()))" } }
+      },
+      ".read": false,
+      ".write": "auth != null && root.child('roles').child(auth.uid).val() == 'admin'"
+    },
+    "roles": { "$uid": { ".read": "auth != null && auth.uid == $uid", ".write": false } }
+  }
+}
