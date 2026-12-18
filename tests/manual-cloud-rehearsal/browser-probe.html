@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Probe REST de Firebase · Love Advent</title>
+  <style>
+    :root { color-scheme: dark; font: 15px/1.5 system-ui, sans-serif; background: #070d18; color: #f5f0e5; }
+    body { max-width: 860px; margin: 0 auto; padding: 24px 16px 48px; }
+    h1, h2 { color: #e2c47a; font-family: Georgia, serif; font-weight: 500; }
+    .card { margin: 14px 0; border: 1px solid #49516a; border-radius: 14px; padding: 16px; background: #111a2b; }
+    label { display: block; margin: 10px 0; }
+    input { box-sizing: border-box; width: 100%; padding: 10px; border: 1px solid #73809b; border-radius: 8px; background: #080f1c; color: #fff; }
+    button { margin: 5px 5px 5px 0; padding: 10px 14px; border: 0; border-radius: 999px; background: #d7b86f; color: #111; font-weight: 700; cursor: pointer; }
+    button.secondary { background: #263650; color: #f5f0e5; border: 1px solid #647089; }
+    pre { max-height: 340px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; background: #080f1c; border-radius: 8px; padding: 12px; }
+    .hint { color: #c4c6cf; }
+    .status { color: #e2c47a; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Ensayo REST de Firebase</h1>
+    <p class="hint">Usa solo el proyecto de pruebas. La contraseña se envía al endpoint de autenticación de Firebase para iniciar sesión; el ID token permanece solo en memoria de esta pestaña, no se muestra ni se guarda en localStorage. No compartas capturas con datos de autenticación.</p>
+    <section class="card">
+      <h2>Conexión</h2>
+      <label>API key pública<input id="apiKey" autocomplete="off" spellcheck="false" placeholder="AIza…"></label>
+      <label>Database URL<input id="databaseUrl" value="https://love-advent-test-default-rtdb.europe-west1.firebasedatabase.app/" autocomplete="off" spellcheck="false"></label>
+      <label>Correo de prueba<input id="email" value="mipeque@loveadvent.example" autocomplete="username"></label>
+      <label>Contraseña de prueba<input id="password" type="password" autocomplete="off"></label>
+      <label>IDs ficticios de evento (uno por línea, desde el JSON de ensayo)<textarea id="eventIds" rows="3" autocomplete="off" spellcheck="false" placeholder="UUID ficticios del snapshot"></textarea></label>
+      <button id="login" type="button">Iniciar sesión</button>
+      <button id="logout" class="secondary" type="button">Cerrar sesión</button>
+      <button id="anonymous" class="secondary" type="button">Probar anónimo</button>
+      <button id="check" class="secondary" type="button">Comprobar permisos ahora</button>
+      <button id="togglePoll" class="secondary" type="button">Iniciar sondeo cada 5 s</button>
+      <p id="session" class="status" role="status" aria-live="polite">Sin sesión.</p>
+    </section>
+    <section class="card">
+      <h2>Resultados</h2>
+      <pre id="log" aria-live="polite">Sin consultas.</pre>
+    </section>
+  </main>
+  <script>
+    let idToken = null;
+    let identity = null;
+    let pollTimer = null;
+    const $ = (id) => document.getElementById(id);
+    const logLines = [];
+    function log(text) {
+      logLines.unshift(`${new Date().toLocaleTimeString()} · ${text}`);
+      $('log').textContent = logLines.slice(0, 60).join('\n');
+    }
+    function baseUrl() {
+      const value = $('databaseUrl').value.trim().replace(/\/$/, '');
+      if (!value.startsWith('https://love-advent-test-') && !value.startsWith('https://love-advent-test.')) throw new Error('La URL no parece pertenecer a love-advent-test.');
+      return value;
+    }
+    async function signIn(email, password) {
+      const apiKey = $('apiKey').value.trim();
+      if (!apiKey) throw new Error('Introduce la API key pública desde Firebase Console.');
+      const response = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(apiKey)}`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email, password, returnSecureToken: true }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(`Inicio de sesión denegado (HTTP ${response.status}). Comprueba la cuenta de pruebas, API key y contraseña.`);
+      idToken = body.idToken;
+      identity = { email: body.email, uid: body.localId };
+      $('password').value = '';
+      $('session').textContent = `Sesión de prueba: ${identity.email} · UID ${identity.uid}`;
+      log(`Autenticación correcta para ${identity.email}; token oculto y no persistido.`);
+    }
+    async function request(path, token = idToken) {
+      const auth = token ? `?auth=${encodeURIComponent(token)}` : '';
+      const url = `${baseUrl()}/${path.replace(/^\//, '')}.json${auth}`;
+      const response = await fetch(url);
+      const text = await response.text();
+      let data = null;
+      try { data = text ? JSON.parse(text) : null; } catch { data = null; }
+      return { status: response.status, data };
+    }
+    async function readCheck(path, shouldAllow, label) {
+      try {
+        const result = await request(path);
+        const actualAllow = result.status >= 200 && result.status < 300;
+        const ok = actualAllow === shouldAllow;
+        log(`${ok ? 'OK' : 'REVISAR'} ${label}: HTTP ${result.status}${actualAllow && result.data !== null ? ' · dato recibido' : ''}`);
+        return { ...result, ok };
+      } catch {
+        log(`ERROR de red/CORS en ${label}; no se interpreta como una denegación de reglas.`);
+        return { status: 0, data: null, ok: false };
+      }
+    }
+    async function runChecks() {
+      if (!idToken) { log('Inicia sesión con una cuenta ficticia primero.'); return; }
+      await readCheck('settings/days', true, 'calendario anterior disponible');
+      await readCheck('publications/01/details', true, 'carta anterior de prueba');
+      await readCheck('drafts/24/details', identity.email === 'admin@loveadvent.example', 'borrador del calendario reservado al administrador');
+      await readCheck('eventSchedule', identity.email === 'admin@loveadvent.example', 'lectura del nodo eventSchedule');
+      await readCheck('eventDiscoveries', false, 'lectura superior de posiciones denegada');
+      await readCheck('eventPublications', false, 'lectura superior de publicaciones denegada');
+      await readCheck('eventDrafts', false, 'lectura superior de borradores denegada');
+      for (const slot of ['01', '02', '03', '04']) {
+        const result = await request(`eventDiscoveries/${slot}`);
+        log(`Posición ${slot}: HTTP ${result.status}${result.status === 200 && result.data?.eventId ? ' · autorizada por Firebase' : ' · bloqueada o inexistente'}`);
+        if (result.status === 200 && result.data?.eventId) {
+          const pub = await readCheck(`eventPublications/${result.data.eventId}/details`, true, `detalle autorizado posición ${slot}`);
+          if (pub.status === 200 && pub.data) log(`Contenido ficticio cargado bajo demanda: ${pub.data.title || '(sin título)'}`);
+        }
+      }
+      const ids = $('eventIds').value.split(/\s+/).filter((value) => /^[0-9a-f-]{36}$/i.test(value));
+      for (const id of ids) {
+        await readCheck(`eventDrafts/${id}`, identity.email === 'admin@loveadvent.example', `borrador privado ${id.slice(0, 8)}…`);
+        const result = await request(`eventPublications/${id}/details`);
+        log(`Lectura directa de contenido para ID ficticio ${id.slice(0, 8)}…: HTTP ${result.status}${result.status === 200 ? ' · disponible/autorizado' : ' · denegado por ahora'}`);
+        if (result.status === 200 && result.data) log(`Contenido ficticio cargado: ${result.data.title || '(sin título)'}`);
+      }
+      const unknown = await request('eventPublications/00000000-0000-4000-8000-000000000000/details');
+      log(`ID aleatorio inexistente: HTTP ${unknown.status}. Compáralo con el ID de una posición futura: el estado de denegación debe coincidir.`);
+      if (identity.email !== 'admin@loveadvent.example') {
+        for (const path of ['eventSchedule/probe-deny', 'eventDiscoveries/04', 'eventPublications/00000000-0000-4000-8000-000000000000', 'eventDrafts/00000000-0000-4000-8000-000000000000', 'settings/roles/probe-deny']) {
+          const response = await fetch(`${baseUrl()}/${path}.json?auth=${encodeURIComponent(idToken)}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: 'null' });
+          log(`Escritura lectora sobre ${path} (DELETE inocuo de ruta no existente): HTTP ${response.status}${response.status === 401 ? ' · denegada' : ' · REVISAR, no se cambió una ruta existente'}`);
+        }
+      }
+      log('La autorización de cada posición y contenido depende de las reglas y de now en Firebase, nunca del reloj local.');
+    }
+    $('login').addEventListener('click', async () => {
+      try { await signIn($('email').value.trim(), $('password').value); await runChecks(); }
+      catch (error) { $('password').value = ''; log(error.message); }
+    });
+    $('logout').addEventListener('click', () => {
+      idToken = null; identity = null; $('password').value = ''; $('session').textContent = 'Sin sesión.'; log('Sesión y token eliminados de memoria.');
+    });
+    $('anonymous').addEventListener('click', async () => {
+      const oldToken = idToken; idToken = null;
+      await readCheck('eventDiscoveries/01', false, 'anónimo no lee una posición');
+      await readCheck('publications/01/details', false, 'anónimo no lee carta anterior');
+      idToken = oldToken;
+    });
+    $('check').addEventListener('click', runChecks);
+    $('togglePoll').addEventListener('click', () => {
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; $('togglePoll').textContent = 'Iniciar sondeo cada 5 s'; log('Sondeo detenido.'); }
+      else { pollTimer = setInterval(runChecks, 5000); $('togglePoll').textContent = 'Detener sondeo'; log('Sondeo cada 5 s iniciado.'); runChecks(); }
+    });
+    window.addEventListener('pagehide', () => { if (pollTimer) clearInterval(pollTimer); idToken = null; identity = null; });
+  </script>
+</body>
+</html>
