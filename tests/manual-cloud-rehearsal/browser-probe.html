@@ -33,7 +33,7 @@
       <button id="logout" class="secondary" type="button">Cerrar sesión</button>
       <button id="anonymous" class="secondary" type="button">Probar anónimo</button>
       <button id="check" class="secondary" type="button">Comprobar permisos ahora</button>
-      <button id="togglePoll" class="secondary" type="button">Iniciar sondeo cada 5 s</button>
+      <button id="togglePoll" class="secondary" type="button">Iniciar sondeo cada 15 s</button>
       <p id="session" class="status" role="status" aria-live="polite">Sin sesión.</p>
     </section>
     <section class="card">
@@ -45,6 +45,7 @@
     let idToken = null;
     let identity = null;
     let pollTimer = null;
+    const seenPositions = new Set();
     const $ = (id) => document.getElementById(id);
     const logLines = [];
     function log(text) {
@@ -67,6 +68,7 @@
       if (!response.ok) throw new Error(`Inicio de sesión denegado (HTTP ${response.status}). Comprueba la cuenta de pruebas, API key y contraseña.`);
       idToken = body.idToken;
       identity = { email: body.email, uid: body.localId };
+      seenPositions.clear();
       $('password').value = '';
       $('session').textContent = `Sesión de prueba: ${identity.email} · UID ${identity.uid}`;
       log(`Autenticación correcta para ${identity.email}; token oculto y no persistido.`);
@@ -126,11 +128,29 @@
       }
       log('La autorización de cada posición y contenido depende de las reglas y de now en Firebase, nunca del reloj local.');
     }
+    async function pollPositions() {
+      if (!idToken) return;
+      for (const slot of ['01', '02', '03']) {
+        try {
+          const result = await request(`eventDiscoveries/${slot}`);
+          if (result.status !== 200 || !result.data?.eventId || seenPositions.has(slot)) continue;
+          seenPositions.add(slot);
+          log(`Firebase autorizó la posición ${slot}; se solicita su contenido ahora.`);
+          const details = await request(`eventPublications/${result.data.eventId}/details`);
+          if (details.status === 200 && details.data) log(`Contenido ficticio de ${details.data.title || 'evento'} recibido bajo demanda.`);
+          else log(`La posición ${slot} respondió como disponible, pero el detalle no se autorizó (HTTP ${details.status}).`);
+        } catch { log('Error de red/CORS en la consulta de posiciones; no se interpreta como bloqueo temporal.'); }
+      }
+    }
     $('login').addEventListener('click', async () => {
       try { await signIn($('email').value.trim(), $('password').value); await runChecks(); }
       catch (error) { $('password').value = ''; log(error.message); }
     });
     $('logout').addEventListener('click', () => {
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = null;
+      $('togglePoll').textContent = 'Iniciar sondeo cada 15 s';
+      seenPositions.clear();
       idToken = null; identity = null; $('password').value = ''; $('session').textContent = 'Sin sesión.'; log('Sesión y token eliminados de memoria.');
     });
     $('anonymous').addEventListener('click', async () => {
@@ -141,8 +161,8 @@
     });
     $('check').addEventListener('click', runChecks);
     $('togglePoll').addEventListener('click', () => {
-      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; $('togglePoll').textContent = 'Iniciar sondeo cada 5 s'; log('Sondeo detenido.'); }
-      else { pollTimer = setInterval(runChecks, 5000); $('togglePoll').textContent = 'Detener sondeo'; log('Sondeo cada 5 s iniciado.'); runChecks(); }
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; $('togglePoll').textContent = 'Iniciar sondeo cada 15 s'; log('Sondeo detenido.'); }
+      else { pollTimer = setInterval(pollPositions, 15000); $('togglePoll').textContent = 'Detener sondeo'; log('Sondeo de 3 posiciones cada 15 s iniciado.'); pollPositions(); }
     });
     window.addEventListener('pagehide', () => { if (pollTimer) clearInterval(pollTimer); idToken = null; identity = null; });
   </script>
