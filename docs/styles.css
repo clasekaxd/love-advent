@@ -204,3 +204,54 @@ input::file-selector-button { margin-right: .6rem; padding: .32rem .55rem; borde
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+.event-envelopes:not([hidden]){display:flex;justify-content:center;flex-wrap:wrap;gap:1rem;margin:2.5rem auto 0}
+.return-to-cover{display:block;margin:1rem auto 0}
+.event-envelope{width:min(100%,18rem);min-height:8rem;border:1px solid var(--gold);border-radius:.7rem;background:linear-gradient(145deg,#28354a,#0e1725);color:var(--gold);font:600 2.2rem/1 var(--serif);box-shadow:0 12px 30px #0005}
+.event-envelope:hover{transform:translateY(-3px)}
+.event-editor{grid-column:1/-1;border:1px solid var(--line);border-radius:.8rem;padding:1rem;background:#111a2a}
+.event-editor h2{font-size:2rem;margin-bottom:.75rem}
+#event-editor-days{display:flex;flex-wrap:wrap;gap:.5rem}
+#event-editor-days button{min-height:44px;padding:.5rem .85rem;border:1px solid var(--gold);border-radius:.5rem;background:#172236;color:var(--ivory)}
+#event-editor-days button[aria-current=true]{background:var(--gold);color:var(--ink)}
+.event-cover, #event-cover-view{position:relative;min-height:calc(100dvh - 69px);overflow:hidden;background:radial-gradient(circle at 75% 23%,#273654,#0b101a 60%,#05080e);display:grid;place-items:center;padding:2rem}
+#event-cover-view[hidden]{display:none}
+.night-sky{position:absolute;inset:0;pointer-events:none}
+.moon{position:absolute;top:11%;right:16%;width:clamp(7rem,19vw,15rem);aspect-ratio:1;border-radius:50%;background:radial-gradient(circle at 33% 30%,#fff5ce,#e7bf6b 60%,#9b6829);box-shadow:0 0 4rem #f0cf8b55;animation:glimmer 8s ease-in-out infinite alternate}
+.sky-star{position:absolute;left:18%;top:20%;color:var(--gold);font-size:2rem;animation:glimmer 4s ease-in-out infinite alternate}
+.sky-star:nth-of-type(2){left:68%;top:61%}
+.turtle{position:absolute;right:13%;bottom:13%;font-size:3rem;animation:drift 18s linear infinite}
+.cover-copy{position:relative;z-index:1;max-width:38rem;text-align:center;padding:2rem;border:1px solid var(--line);border-radius:1rem;background:#0b101ad9}
+.cover-copy h1{font-size:clamp(3rem,9vw,6rem)}
+.cover-copy p{margin:1rem auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.cover-copy .button{margin:auto}
+.event-countdown{margin-top:1.2rem;padding-top:1rem;border-top:1px solid #9d713a;font-variant-numeric:tabular-nums;text-align:center;color:#684728}
+@media (prefers-reduced-motion:reduce){.moon,.turtle,.sky-star{animation:none}}
+.event-night-letter{background:radial-gradient(circle at 85% 13%,#a4803b,#192844 48%,#070c16);color:#fff3d4;color-scheme:dark}
+.event-night-letter .eyebrow,.event-night-letter .message,.event-night-letter .event-countdown{color:#f1d291}
+.event-night-letter .dialog-frame{background:radial-gradient(circle at 10% 12%,#f0cf8b33 0 2px,transparent 4px),radial-gradient(circle at 75% 18%,#f0cf8b44 0 2px,transparent 5px),radial-gradient(circle at 50% 32%,#f0cf8b44 0 2px,transparent 5px)}
+.event-night-letter .close-button{color:#f5deb0}
+.event-night-letter .letter-body,.event-night-letter h2{color:#fff3d4}
+.event-envelope{position:relative;overflow:hidden;isolation:isolate;transition:transform .35s ease,filter .35s ease,box-shadow .35s ease}
+.event-envelope::before{content:"";position:absolute;inset:0 0 48%;z-index:-1;background:linear-gradient(145deg,#36445e,#202c43);clip-path:polygon(0 0,100% 0,50% 100%);transform-origin:top;transition:transform .48s cubic-bezier(.2,.8,.2,1)}
+.event-envelope.is-opening{transform:translateY(-8px) scale(1.035);filter:brightness(1.35);box-shadow:0 0 3rem #f0cf8b55}
+.event-envelope.is-opening::before{transform:rotateX(180deg)}
+.event-surprise-letter[open] .dialog-frame{animation:letter-unfold .75s cubic-bezier(.2,.8,.2,1) both}
+.event-surprise-letter{background:radial-gradient(ellipse at 85% 12%,#293954,#101827 62%,#090e17);border:1px solid #d5b16b;color:var(--ivory)}
+.event-surprise-letter .eyebrow,.event-surprise-letter .message,.event-surprise-letter .event-countdown{color:#f0cf8b}
+.event-surprise-letter .close-button{color:#f5deb0}
+.event-surprise-letter .letter-body,.event-surprise-letter h2{color:#fff3d4}
+.event-night-letter[open] .dialog-frame{animation:night-arrive .95s cubic-bezier(.2,.8,.2,1) both}
+.cover-copy{animation:cover-arrive 1s cubic-bezier(.2,.8,.2,1) both;box-shadow:0 1.5rem 5rem #0008;backdrop-filter:blur(12px)}
+.event-cover{isolation:isolate}
+.event-cover::after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle at 18% 24%,#f0cf8b 0 1px,transparent 2px),radial-gradient(circle at 76% 32%,#f0cf8b 0 1px,transparent 2px),radial-gradient(circle at 43% 77%,#f0cf8b 0 1px,transparent 2px);opacity:.5;animation:glimmer 6s ease-in-out infinite alternate}
+.event-editor form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.9rem}
+.event-editor form h2,.event-editor form .file-list,.event-editor form .editor-actions,.event-editor form .message{grid-column:1/-1}
+.event-editor form label{color:var(--ivory)}
+#event-editor-days button{min-height:44px;padding:.55rem .85rem;border:1px solid var(--line);border-radius:1.4rem;background:#111b2c;color:var(--ivory);font-size:.92rem}
+#event-editor-days button:hover{border-color:var(--gold);background:#202b3d}
+@keyframes letter-unfold{from{opacity:0;transform:translateY(25px) scale(.96);clip-path:inset(48% 0 48%)}to{opacity:1;transform:none;clip-path:inset(0)}}
+@keyframes night-arrive{0%{opacity:0;transform:translateY(18px) scale(.96)}55%{opacity:1}100%{transform:none}}
+@keyframes cover-arrive{from{opacity:0;transform:translateY(24px) scale(.97)}to{opacity:1;transform:none}}
+@media(max-width:600px){.event-envelope{min-height:7rem}.event-editor{padding:.8rem;border-radius:1rem}.event-editor form{grid-template-columns:1fr;gap:.75rem}.event-editor form>*{grid-column:1}.event-editor form .editor-actions{display:grid;grid-template-columns:1fr}.event-editor form .button{width:100%}.cover-copy{padding:1.3rem}.event-countdown{line-height:1.7}}
+@media(prefers-reduced-motion:reduce){.event-envelope,.event-envelope::before,.event-surprise-letter[open] .dialog-frame,.event-night-letter[open] .dialog-frame,.cover-copy,.event-cover::after{animation:none;transition:none}}

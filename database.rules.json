@@ -62,6 +62,54 @@
           ".validate": false
         }
       }
+    },
+    "eventSchedule": {
+      "$event": {
+        ".read": "auth != null && root.child('settings/roles').child(auth.uid).val() == 'admin'",
+        ".write": "auth != null && root.child('settings/roles').child(auth.uid).val() == 'admin'",
+        ".validate": "newData.child('releaseAt').isNumber() && newData.child('kind').isString()"
+      },
+      ".read": "auth != null && root.child('settings/roles').child(auth.uid).val() == 'admin'"
+    },
+    "eventDrafts": {
+      "$event": {
+        ".read": "auth != null && root.child('settings/roles').child(auth.uid).val() == 'admin'",
+        ".write": "auth != null && root.child('settings/roles').child(auth.uid).val() == 'admin' && root.child('eventSchedule').child($event).child('releaseAt').isNumber()",
+        ".validate": "newData.hasChild('details')",
+        "details": {
+          ".validate": "newData.hasChildren(['title','body','voucher'])"
+        },
+        "media": {
+          "$file": {
+            ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 8388608"
+          }
+        }
+      }
+    },
+    "eventPublications": {
+      "$event": {
+        ".write": "auth != null && root.child('settings/roles').child(auth.uid).val() == 'admin' && newData.child('revision').isString() && newData.child('revision').val().length == 36 && root.child('eventSchedule').child($event).child('draftReleaseAt').isNumber() && root.child('eventSchedule').child($event).child('pendingRevision').val() == newData.child('revision').val() && newData.child('releaseAt').val() == root.child('eventSchedule').child($event).child('draftReleaseAt').val()",
+        ".validate": "newData.hasChildren(['revision','releaseAt','details'])",
+        "details": {
+          ".read": "auth != null && (root.child('settings/roles').child(auth.uid).val() == 'admin' || (root.child('settings/roles').child(auth.uid).val() == 'reader' && root.child('eventSchedule').child($event).child('state').val() == 'published' && root.child('eventSchedule').child($event).child('releaseAt').isNumber() && now >= root.child('eventSchedule').child($event).child('releaseAt').val() && root.child('eventSchedule').child($event).child('publishedRevision').val() == root.child('eventPublications').child($event).child('revision').val() && root.child('eventPublications').child($event).child('releaseAt').val() == root.child('eventSchedule').child($event).child('releaseAt').val() && root.child('eventDiscoveries').child(root.child('eventSchedule').child($event).child('slot').val()).child('eventId').val() == $event && root.child('eventDiscoveries').child(root.child('eventSchedule').child($event).child('slot').val()).child('revision').val() == root.child('eventPublications').child($event).child('revision').val() && root.child('eventDiscoveries').child(root.child('eventSchedule').child($event).child('slot').val()).child('releaseAt').val() == root.child('eventSchedule').child($event).child('releaseAt').val()))",
+          ".validate": "newData.hasChildren(['title','body','voucher'])"
+        },
+        "media": {
+          "$file": {
+            ".read": "auth != null && (root.child('settings/roles').child(auth.uid).val() == 'admin' || (root.child('settings/roles').child(auth.uid).val() == 'reader' && root.child('eventSchedule').child($event).child('state').val() == 'published' && root.child('eventSchedule').child($event).child('releaseAt').isNumber() && now >= root.child('eventSchedule').child($event).child('releaseAt').val() && root.child('eventSchedule').child($event).child('publishedRevision').val() == root.child('eventPublications').child($event).child('revision').val() && root.child('eventPublications').child($event).child('releaseAt').val() == root.child('eventSchedule').child($event).child('releaseAt').val() && root.child('eventDiscoveries').child(root.child('eventSchedule').child($event).child('slot').val()).child('eventId').val() == $event && root.child('eventDiscoveries').child(root.child('eventSchedule').child($event).child('slot').val()).child('revision').val() == root.child('eventPublications').child($event).child('revision').val() && root.child('eventDiscoveries').child(root.child('eventSchedule').child($event).child('slot').val()).child('releaseAt').val() == root.child('eventSchedule').child($event).child('releaseAt').val()))",
+            ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 8388608"
+          }
+        }
+      }
+    },
+    "eventDiscoveries": {
+      ".read": false,
+      ".write": false,
+      "$slot": {
+        ".read": "auth != null && (root.child('settings/roles').child(auth.uid).val() == 'reader' || root.child('settings/roles').child(auth.uid).val() == 'admin') && data.child('eventId').isString() && root.child('eventSchedule').child(data.child('eventId').val()).child('slot').val() == $slot && root.child('eventSchedule').child(data.child('eventId').val()).child('state').val() == 'published' && root.child('eventSchedule').child(data.child('eventId').val()).child('releaseAt').isNumber() && now >= root.child('eventSchedule').child(data.child('eventId').val()).child('releaseAt').val() && root.child('eventSchedule').child(data.child('eventId').val()).child('publishedRevision').val() == data.child('revision').val() && root.child('eventPublications').child(data.child('eventId').val()).child('revision').val() == data.child('revision').val() && root.child('eventPublications').child(data.child('eventId').val()).child('releaseAt').val() == root.child('eventSchedule').child(data.child('eventId').val()).child('releaseAt').val() && data.child('releaseAt').val() == root.child('eventSchedule').child(data.child('eventId').val()).child('releaseAt').val()",
+        ".write": "auth != null && root.child('settings/roles').child(auth.uid).val() == 'admin' && (!newData.exists() || (newData.child('eventId').isString() && root.child('eventSchedule').child(newData.child('eventId').val()).child('slot').val() == $slot && root.child('eventSchedule').child(newData.child('eventId').val()).child('pendingRevision').val() == newData.child('revision').val() && root.child('eventSchedule').child(newData.child('eventId').val()).child('draftReleaseAt').val() == newData.child('releaseAt').val()))",
+        ".validate": "newData.hasChildren(['eventId','revision','releaseAt']) && newData.child('eventId').isString() && newData.child('revision').isString() && newData.child('releaseAt').isNumber()"
+      }
     }
   }
 }

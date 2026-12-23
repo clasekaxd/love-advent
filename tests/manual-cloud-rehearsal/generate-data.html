@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Generador de datos ficticios · Love Advent</title>
+  <style>
+    :root { color-scheme: dark; font: 16px/1.55 system-ui, sans-serif; background: #070d18; color: #f5f0e5; }
+    body { max-width: 760px; margin: 0 auto; padding: 28px 18px 56px; }
+    h1 { color: #e2c47a; font-family: Georgia, serif; font-weight: 500; }
+    .card { border: 1px solid #49516a; border-radius: 16px; padding: 18px; background: #111a2b; }
+    button { display: block; width: 100%; margin: 12px 0; padding: 14px; border: 0; border-radius: 999px; background: #d7b86f; color: #111; font-weight: 700; font-size: 1rem; cursor: pointer; }
+    p, li { color: #e1dfd8; }
+    code { overflow-wrap: anywhere; }
+    #status { min-height: 2em; color: #e2c47a; }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Generador del ensayo</h1>
+    <section class="card" aria-labelledby="notice-title">
+      <h2 id="notice-title">Solo datos ficticios</h2>
+      <p>Esta página funciona sin conexión y no solicita ni guarda credenciales. Descarga snapshots para importar manualmente en la base de pruebas. La importación en la raíz reemplaza el árbol; úsala solo en <code>love-advent-test</code> y después de guardar un respaldo.</p>
+      <label>UID ficticio de la cuenta admin de ensayo <input id="adminUid" autocomplete="off" spellcheck="false"></label>
+      <label>UID ficticio de la cuenta lectora de ensayo <input id="readerUid" autocomplete="off" spellcheck="false"></label>
+      <button id="baseline" type="button">Descargar baseline (calendario anterior)</button>
+      <button id="migration" type="button">Descargar snapshot migrado (+10, +20, +30 min)</button>
+      <p id="status" role="status" aria-live="polite"></p>
+    </section>
+  </main>
+  <script>
+    const revision = () => crypto.randomUUID();
+    const dayKey = (n) => String(n).padStart(2, '0');
+
+    function baseline() {
+      const adminUid = document.getElementById('adminUid').value.trim();
+      const readerUid = document.getElementById('readerUid').value.trim();
+      if (!adminUid || !readerUid || adminUid === readerUid) throw new Error('Introduce dos UID ficticios distintos para el ensayo.');
+      const days = {};
+      const drafts = {};
+      for (let day = 1; day <= 24; day++) {
+        // Calendario de ensayo en un año ficticio; no representa una temporada real.
+        days[dayKey(day)] = Date.UTC(2098, 11, day) - 60 * 60 * 1000;
+        drafts[dayKey(day)] = { details: { title: '', body: '', voucher: '' }, media: {} };
+      }
+      return {
+        settings: {
+          roles: { [adminUid]: 'admin', [readerUid]: 'reader' },
+          days,
+        },
+        welcome: {
+          title: 'Calendario ficticio de ensayo',
+          paragraphs: ['Datos de prueba; no hay recuerdos ni cartas personales.'],
+          button: 'Abrir prueba',
+          dedication: 'Texto de ensayo',
+        },
+        drafts,
+        publications: {
+          '01': {
+            revision: 'cce91a38-81f4-4886-a0c7-8f0217721030',
+            details: { title: 'Carta antigua ficticia', body: 'Contenido anterior de prueba.', voucher: '' },
+            media: {},
+          },
+        },
+      };
+    }
+
+    function migrationSnapshot() {
+      const data = baseline();
+      const start = Date.now();
+      for (let index = 0; index < 3; index++) {
+        const eventId = revision();
+        const rev = revision();
+        const slot = dayKey(index + 1);
+        const releaseAt = start + (index + 1) * 10 * 60 * 1000;
+        const nextReleaseAt = index < 2 ? start + (index + 2) * 10 * 60 * 1000 : null;
+        const presentation = ['letter', 'night', 'cover'][index];
+        const details = {
+          title: `Evento ficticio ${index + 1}`,
+          body: `Contenido de ensayo ${index + 1}. No representa una carta personal.`,
+          voucher: '',
+          presentation,
+          ...(presentation === 'cover' ? { relationshipStart: start - 400 * 86400000 } : {}),
+          ...(nextReleaseAt ? { countdownTo: nextReleaseAt } : {}),
+        };
+        data.eventSchedule ||= {};
+        data.eventDrafts ||= {};
+        data.eventPublications ||= {};
+        data.eventDiscoveries ||= {};
+        data.eventSchedule[eventId] = { slot, releaseAt, publishedRevision: rev, state: 'published', kind: 'test', label: `Evento ficticio ${index + 1}`, presentation };
+        data.eventDrafts[eventId] = { details, media: {} };
+        data.eventPublications[eventId] = { revision: rev, releaseAt, details, media: {} };
+        data.eventDiscoveries[slot] = { eventId, revision: rev, releaseAt };
+      }
+      return data;
+    }
+
+    function download(filename, data) {
+      const blob = new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    document.getElementById('baseline').addEventListener('click', () => {
+      try {
+        download('love-advent-fake-baseline.json', baseline());
+        document.getElementById('status').textContent = 'Baseline ficticio descargado. Contiene 24 posiciones, 24 borradores vacíos y una carta anterior de prueba.';
+      } catch (error) { document.getElementById('status').textContent = error.message; }
+    });
+    document.getElementById('migration').addEventListener('click', () => {
+      try {
+        const data = migrationSnapshot();
+        download('love-advent-fake-migration.json', data);
+        document.getElementById('status').textContent = 'Snapshot ficticio descargado. Las aperturas se calculan desde el instante de generación.';
+      } catch (error) { document.getElementById('status').textContent = error.message; }
+    });
+  </script>
+</body>
+</html>

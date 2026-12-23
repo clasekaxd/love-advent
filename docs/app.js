@@ -1,9 +1,11 @@
 import { firebaseConfig } from './firebase-config.js';
 import { days, dayLabel, mediaBlob, nextRefresh } from './advent.js';
 import { createEditor } from './editor.js';
+import { createEventEditor } from './event-editor.js';
+import { elapsedRelationship, remainingTime } from './events.js';
 
 const byId = (id) => document.getElementById(id);
-const views = ['login', 'welcome', 'calendar', 'editor'];
+const views = ['login', 'welcome', 'calendar', 'editor', 'event-cover'];
 const loginForm = byId('login-form');
 const loginButton = loginForm.querySelector('button');
 const loginStatus = byId('login-status');
@@ -28,6 +30,15 @@ let pendingDays = new Set();
 let refreshVersion = 0;
 let letterVersion = 0;
 let subscriptions = [];
+let eventTimer;
+let countdownTimer;
+let coverTimer;
+let releasedEvents = {};
+let readEvents = new Set();
+let eventPollBusy = false;
+let coverId;
+let coverPreview = false;
+let coverDismissed = false;
 const objectUrls = new Set();
 
 const editor = createEditor({
@@ -37,7 +48,23 @@ const editor = createEditor({
   onPublished: () => refreshCalendar(),
 });
 
+const eventEditor = createEventEditor({
+  getApi: () => api,
+  showLetter,
+  onPublished: () => refreshEvents(),
+});
+
 function showView(name, focus = true) {
+  if (activeView === 'event-cover' && name !== 'event-cover') {
+    clearInterval(coverTimer);
+    coverTimer = undefined;
+    if (coverPreview) {
+      byId('event-cover-title').textContent = '';
+      byId('event-cover-body').textContent = '';
+      byId('relationship-time').textContent = '';
+      coverPreview = false;
+    }
+  }
   if (activeView === 'editor' && name !== 'editor') editor.reset();
   for (const view of views) byId(`${view}-view`).hidden = view !== name;
   activeView = name;
@@ -62,6 +89,10 @@ function clearLetter() {
   byId('letter-voucher').querySelector('p').textContent = '';
   byId('letter-files').replaceChildren();
   byId('letter-status').textContent = '';
+  byId('event-countdown').hidden = true;
+  byId('event-countdown').textContent = '';
+  letterDialog.classList.remove('event-night-letter');
+  clearInterval(countdownTimer);
 }
 
 function resetSession() {
@@ -69,6 +100,23 @@ function resetSession() {
   subscriptions.forEach((unsubscribe) => unsubscribe());
   subscriptions = [];
   clearTimeout(timer);
+  clearTimeout(eventTimer);
+  clearInterval(countdownTimer);
+  clearInterval(coverTimer);
+  coverTimer = undefined;
+  releasedEvents = {};
+  readEvents = new Set();
+  eventPollBusy = false;
+  coverId = undefined;
+  coverPreview = false;
+  coverDismissed = false;
+  renderCoverControl();
+  byId('event-cover-title').textContent = '';
+  byId('event-cover-body').textContent = '';
+  byId('relationship-time').textContent = '';
+  byId('event-envelopes').replaceChildren();
+  byId('event-envelopes').hidden = true;
+  eventEditor.reset();
   refreshVersion++;
   timing = {};
   clockOffset = 0;
@@ -141,6 +189,7 @@ async function changeSession(user) {
     identity = { uid: user.uid, role };
     timing = dates;
     readDays = restoreRead(user.uid);
+    try { readEvents = new Set(JSON.parse(localStorage.getItem(`love-advent:events:${user.uid}`) || '[]')); } catch { readEvents = new Set(); }
     loginForm.reset();
     attachWelcome(welcome);
     byId('logout').hidden = false;
@@ -150,15 +199,16 @@ async function changeSession(user) {
       api.subscribe('.info/serverTimeOffset', (offset) => {
         if (version !== sessionVersion) return;
         clockOffset = Number(offset) || 0;
-        if (connected) refreshCalendar();
+        if (connected) { refreshCalendar(); refreshEvents(); }
       }),
       api.subscribe('.info/connected', (online) => {
         if (version !== sessionVersion) return;
         connected = online === true;
-        if (connected) refreshCalendar();
-        else calendarStatus.textContent = 'Conectando para comprobar los sobres…';
+        if (connected) { refreshCalendar(); refreshEvents(version); scheduleEventPoll(version); }
+        else { clearTimeout(eventTimer); eventTimer = undefined; calendarStatus.textContent = 'Conectando para comprobar los sobres…'; }
       }),
     ];
+    scheduleEventPoll();
   } catch {
     if (version !== sessionVersion) return;
     showView('login', false);
@@ -265,6 +315,126 @@ async function refreshCalendar() {
   }
 }
 
+function scheduleEventPoll(version = sessionVersion) {
+  clearTimeout(eventTimer);
+  if (!identity || !connected || version !== sessionVersion) return;
+  eventTimer = setTimeout(async () => {
+    eventTimer = undefined;
+    await refreshEvents(version);
+    if (version === sessionVersion && identity && connected) scheduleEventPoll(version);
+  }, 10_000);
+}
+
+async function refreshEvents(version = sessionVersion) {
+  if (!identity || !connected || version !== sessionVersion || eventPollBusy) return;
+  eventPollBusy = true;
+  try {
+    const index = await api.releasedEvents();
+    if (version !== sessionVersion || !connected) return;
+    const valid = Object.entries(index || {}).filter(([, entry]) => Number.isFinite(entry?.releaseAt) && typeof entry.revision === 'string');
+    releasedEvents = Object.fromEntries(valid);
+    renderEvents();
+    if (!coverId && valid.length) {
+      // Only the authorized event details can designate the permanent cover.
+      const last = valid.sort((a, b) => b[1].releaseAt - a[1].releaseAt)[0];
+      const details = await api.read(`eventPublications/${last[0]}/details`);
+      if (version === sessionVersion && connected && details?.presentation === 'cover') {
+        coverId = last[0];
+        await openCover(coverId, details);
+      }
+    } else if (coverId && !coverDismissed && activeView !== 'event-cover') {
+      await openCover(coverId);
+    }
+  } catch {
+    // A denied or interrupted query cannot reveal a hidden event.
+  } finally {
+    if (version === sessionVersion) eventPollBusy = false;
+  }
+}
+
+function renderEvents() {
+  const box = byId('event-envelopes');
+  box.replaceChildren();
+  for (const [id, entry] of Object.entries(releasedEvents).sort((a, b) => a[1].releaseAt - b[1].releaseAt)) {
+    if (id === coverId) continue;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'event-envelope';
+    button.dataset.eventId = id;
+    button.textContent = readEvents.has(id) ? 'Volver a leer ✦' : 'Una carta para ti ✦';
+    button.addEventListener('click', () => openEvent(id));
+    box.append(button);
+  }
+  box.hidden = !box.childElementCount;
+  renderCoverControl();
+}
+
+function renderCoverControl() {
+  const button = byId('return-to-cover');
+  if (button) button.hidden = !coverId || !coverDismissed;
+}
+
+async function openEvent(id) {
+  if (!identity || !connected || !releasedEvents[id]) return;
+  const version = sessionVersion;
+  try {
+    const envelope = [...byId('event-envelopes').querySelectorAll('button')].find((item) => item.dataset.eventId === id);
+    if (envelope) {
+      envelope.classList.add('is-opening');
+      await new Promise((resolve) => setTimeout(resolve, motion.matches ? 0 : 520));
+    }
+    const details = await api.read(`eventPublications/${id}/details`);
+    if (version !== sessionVersion || !connected || !releasedEvents[id] || !details) return;
+    if (details.presentation === 'cover') {
+      coverId = id;
+      await openCover(id, details);
+      return;
+    }
+    showLetter('Una carta para ti', details, (file) => api.read(`eventPublications/${id}/media/${file}`));
+    readEvents.add(id);
+    try { localStorage.setItem(`love-advent:events:${identity.uid}`, JSON.stringify([...readEvents])); } catch {}
+    const countdown = byId('event-countdown');
+    if (Number.isFinite(details.countdownTo)) {
+      countdown.hidden = false;
+      let advanced = false;
+      const update = () => {
+        const remaining = details.countdownTo - (Date.now() + clockOffset);
+        countdown.textContent = remainingTime(details.countdownTo, Date.now() + clockOffset);
+        if (remaining <= 0 && !advanced) { advanced = true; refreshEvents(); }
+      };
+      update();
+      countdownTimer = setInterval(update, 1000);
+    }
+    letterDialog.classList.toggle('event-night-letter', details.presentation === 'night');
+  } catch {
+    // The server can revoke or defer access; keep the event hidden if it does.
+    if (version === sessionVersion) { delete releasedEvents[id]; renderEvents(); }
+  }
+}
+
+async function openCover(id, details) {
+  if (!identity || !connected || !releasedEvents[id]) return;
+  const version = sessionVersion;
+  try {
+    const content = details || await api.read(`eventPublications/${id}/details`);
+    if (version !== sessionVersion || !connected || !content || content.presentation !== 'cover') return;
+    clearLetter();
+    coverPreview = false;
+    coverId = id;
+    coverDismissed = false;
+    byId('event-cover-title').textContent = content.title || '';
+    byId('event-cover-body').textContent = content.body || '';
+    showView('event-cover');
+    const update = () => { byId('relationship-time').textContent = elapsedRelationship(Date.now() + clockOffset, content.relationshipStart); };
+    update();
+    clearInterval(coverTimer);
+    coverTimer = setInterval(update, 1000);
+    renderEvents();
+  } catch {
+    // No authorized details means no transition.
+  }
+}
+
 async function openEnvelope(day, button) {
   if (!identity || !available.has(day)) return;
   const session = sessionVersion;
@@ -297,11 +467,20 @@ async function openEnvelope(day, button) {
 
 function showLetter(day, letter, loadMedia, preview = false) {
   clearLetter();
+  if (preview && letter.presentation === 'cover') {
+    coverPreview = true;
+    byId('event-cover-title').textContent = letter.title || 'Vista previa';
+    byId('event-cover-body').textContent = letter.body || '';
+    showView('event-cover');
+    return;
+  }
   const version = letterVersion;
   const special = day === '24';
   letterDialog.classList.toggle('finale-letter', special);
+  letterDialog.classList.toggle('event-night-letter', letter.presentation === 'night');
+  letterDialog.classList.toggle('event-surprise-letter', !days.includes(day));
   letterDialog.querySelector('.letter-ornament').textContent = special ? '✦' : '✧';
-  byId('letter-date').textContent = `${preview ? 'Vista previa · ' : ''}${dayLabel(day)}`;
+  byId('letter-date').textContent = `${preview ? 'Vista previa · ' : ''}${days.includes(day) ? dayLabel(day) : day}`;
   byId('letter-title').textContent = letter.title || (special ? 'La sorpresa del día 24' : `Carta del día ${Number(day)}`);
   byId('letter-body').textContent = letter.body || '';
   const voucher = byId('letter-voucher');
@@ -348,13 +527,32 @@ function showLetter(day, letter, loadMedia, preview = false) {
     byId('letter-files').append(li);
   }
   letterDialog.showModal();
+  const countdown = byId('event-countdown');
+  if (Number.isFinite(letter.countdownTo)) {
+    countdown.hidden = false;
+    countdown.textContent = `Cuenta atrás · ${remainingTime(letter.countdownTo, Date.now() + clockOffset)}`;
+  }
 }
 
 byId('close-letter').addEventListener('click', () => letterDialog.close());
 letterDialog.addEventListener('close', () => {
   if (!letterDialog.open) clearLetter();
 });
-byId('open-gift').addEventListener('click', () => showView('calendar'));
+byId('back-to-calendar').addEventListener('click', () => {
+  coverDismissed = Boolean(coverId);
+  showView('calendar');
+  renderCoverControl();
+});
+byId('return-to-cover').addEventListener('click', () => {
+  if (!coverId) return;
+  coverDismissed = false;
+  openCover(coverId);
+});
+byId('open-gift').addEventListener('click', () => {
+  coverDismissed = Boolean(coverId);
+  showView('calendar');
+  renderCoverControl();
+});
 byId('home').addEventListener('click', (event) => {
   event.preventDefault();
   if (identity && (activeView !== 'editor' || editor.canLeave())) showView('welcome');
@@ -366,6 +564,7 @@ byId('editor-link').addEventListener('click', () => {
   } else {
     showView('editor');
     editor.open();
+    eventEditor.open();
   }
 });
 byId('logout').addEventListener('click', async () => {
@@ -378,9 +577,9 @@ byId('logout').addEventListener('click', async () => {
   }
 });
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) refreshCalendar();
+  if (!document.hidden) { refreshCalendar(); refreshEvents(); }
 });
-window.addEventListener('focus', refreshCalendar);
+window.addEventListener('focus', () => { refreshCalendar(); refreshEvents(); });
 loginForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   if (!api) return;
