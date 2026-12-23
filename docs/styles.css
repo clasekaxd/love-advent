@@ -206,6 +206,7 @@ input::file-selector-button { margin-right: .6rem; padding: .32rem .55rem; borde
 }
 
 .event-envelopes:not([hidden]){display:flex;justify-content:center;flex-wrap:wrap;gap:1rem;margin:2.5rem auto 0}
+.return-to-cover{display:block;margin:1rem auto 0}
 .event-envelope{width:min(100%,18rem);min-height:8rem;border:1px solid var(--gold);border-radius:.7rem;background:linear-gradient(145deg,#28354a,#0e1725);color:var(--gold);font:600 2.2rem/1 var(--serif);box-shadow:0 12px 30px #0005}
 .event-envelope:hover{transform:translateY(-3px)}
 .event-editor{grid-column:1/-1;border:1px solid var(--line);border-radius:.8rem;padding:1rem;background:#111a2a}

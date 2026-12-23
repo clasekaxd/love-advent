@@ -1,4 +1,6 @@
 export function elapsedRelationship(now, start) {
+  if (!Number.isFinite(now) || !Number.isFinite(start) || now < 0 || start < 0) return 'Contador no disponible';
+  if (start > now) return 'El contador aún no ha comenzado';
   let cursor = new Date(Math.min(now, start));
   const end = new Date(Math.max(now, start));
   let years = end.getUTCFullYear() - cursor.getUTCFullYear();

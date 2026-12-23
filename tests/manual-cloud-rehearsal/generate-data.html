@@ -81,6 +81,7 @@
           body: `Contenido de ensayo ${index + 1}. No representa una carta personal.`,
           voucher: '',
           presentation,
+          ...(presentation === 'cover' ? { relationshipStart: start - 400 * 86400000 } : {}),
           ...(nextReleaseAt ? { countdownTo: nextReleaseAt } : {}),
         };
         data.eventSchedule ||= {};

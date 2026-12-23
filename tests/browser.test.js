@@ -418,7 +418,42 @@ test(`${engine} three consecutive events unlock, survive reconnect and reload`, 
     assert.equal(await page.locator('#letter-title').textContent(), '', 'cover transition clears old letter content');
     assert.equal(await page.locator('#letter-body').textContent(), '', 'cover transition clears old letter content');
     assert.match(await page.locator('#relationship-time').textContent(), /años/);
-    if (process.env.LOVE_ADVENT_SCREENSHOTS) await page.screenshot({ path: resolve(process.env.LOVE_ADVENT_SCREENSHOTS, 'e2e-portada-permanente.png') });
+    if (process.env.LOVE_ADVENT_SCREENSHOTS) await page.screenshot({ path: resolve(process.env.LOVE_ADVENT_SCREENSHOTS, `portada-movil-${engine}.png`) });
+
+    await page.getByRole('button', { name: 'Ver las cartas' }).click();
+    assert.equal(await page.locator('#calendar-view').isVisible(), true);
+    assert.equal(await page.locator('#return-to-cover').isVisible(), true, 'calendar has a voluntary route back to the permanent cover');
+    assert.equal(await page.locator('.event-envelope').count(), 2, 'both earlier secret letters remain in the calendar');
+    if (process.env.LOVE_ADVENT_SCREENSHOTS) await page.screenshot({ path: resolve(process.env.LOVE_ADVENT_SCREENSHOTS, `calendario-con-secretos-${engine}.png`), fullPage: true });
+    await page.locator('.event-envelope').first().click();
+    await page.getByRole('dialog').getByText('Contenido de prueba 1').waitFor();
+    await page.waitForTimeout(11_000);
+    assert.equal(await page.locator('#letter-dialog').evaluate((dialog) => dialog.open), true, 'scheduled polls do not interrupt an open letter');
+    assert.equal(await page.locator('#calendar-view').isVisible(), true, 'scheduled polls keep the user in the calendar');
+    await page.evaluate(async () => {
+      const { getDatabase, goOffline } = await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js');
+      goOffline(getDatabase());
+    });
+    await page.getByText('Conectando para comprobar los sobres…').waitFor();
+    await page.evaluate(async () => {
+      const { getDatabase, goOnline } = await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js');
+      goOnline(getDatabase());
+    });
+    await page.waitForTimeout(11_000);
+    assert.equal(await page.locator('#letter-dialog').evaluate((dialog) => dialog.open), true, 'reconnection and another poll do not interrupt a letter');
+    assert.equal(await page.locator('#calendar-view').isVisible(), true, 'reconnection respects the current session calendar choice');
+    await page.getByRole('button', { name: 'Cerrar carta' }).click();
+    await page.getByRole('button', { name: 'Volver a la portada' }).click();
+    await page.getByRole('heading', { name: 'Ficción 3' }).waitFor();
+    assert.equal(await page.locator('#return-to-cover').isVisible(), false, 'the voluntary return hides its own control');
+
+    await page.getByRole('button', { name: 'Cerrar sesión' }).click();
+    await page.getByRole('button', { name: /Iniciar sesión/ }).waitFor();
+    await page.getByLabel('Nombre de usuario').fill(reader.username);
+    await page.getByLabel('Contraseña').fill(examplePassword);
+    await page.getByRole('button', { name: /Iniciar sesión/ }).click();
+    await page.getByRole('heading', { name: 'Ficción 3' }).waitFor({ timeout: 15_000 });
+    assert.equal(await page.locator('#event-cover-view').isVisible(), true, 'a new session automatically opens an already available cover');
 
     await context.close();
     context = await browserType.launchPersistentContext(dataDir, options);

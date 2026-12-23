@@ -37,6 +37,7 @@ let readEvents = new Set();
 let eventPollBusy = false;
 let coverId;
 let coverPreview = false;
+let coverDismissed = false;
 const objectUrls = new Set();
 
 const editor = createEditor({
@@ -104,6 +105,8 @@ function resetSession() {
   eventPollBusy = false;
   coverId = undefined;
   coverPreview = false;
+  coverDismissed = false;
+  renderCoverControl();
   byId('event-cover-title').textContent = '';
   byId('event-cover-body').textContent = '';
   byId('relationship-time').textContent = '';
@@ -335,7 +338,7 @@ async function refreshEvents(version = sessionVersion) {
         coverId = last[0];
         await openCover(coverId, details);
       }
-    } else if (coverId && activeView !== 'event-cover') {
+    } else if (coverId && !coverDismissed && activeView !== 'event-cover') {
       await openCover(coverId);
     }
   } catch {
@@ -359,6 +362,12 @@ function renderEvents() {
     box.append(button);
   }
   box.hidden = !box.childElementCount;
+  renderCoverControl();
+}
+
+function renderCoverControl() {
+  const button = byId('return-to-cover');
+  if (button) button.hidden = !coverId || !coverDismissed;
 }
 
 async function openEvent(id) {
@@ -408,6 +417,7 @@ async function openCover(id, details) {
     clearLetter();
     coverPreview = false;
     coverId = id;
+    coverDismissed = false;
     byId('event-cover-title').textContent = content.title || '';
     byId('event-cover-body').textContent = content.body || '';
     showView('event-cover');
@@ -524,7 +534,16 @@ byId('close-letter').addEventListener('click', () => letterDialog.close());
 letterDialog.addEventListener('close', () => {
   if (!letterDialog.open) clearLetter();
 });
-byId('back-to-calendar').addEventListener('click', () => showView('calendar'));
+byId('back-to-calendar').addEventListener('click', () => {
+  coverDismissed = Boolean(coverId);
+  showView('calendar');
+  renderCoverControl();
+});
+byId('return-to-cover').addEventListener('click', () => {
+  if (!coverId) return;
+  coverDismissed = false;
+  openCover(coverId);
+});
 byId('open-gift').addEventListener('click', () => showView('calendar'));
 byId('home').addEventListener('click', (event) => {
   event.preventDefault();
