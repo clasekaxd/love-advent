@@ -111,15 +111,14 @@ test('isolated migration rehearsal backs up, applies rules/config, unlocks three
 
     for (const event of events) {
       await set(ref(migratedAdmin, `eventSchedule/${event.id}`), {
-        slot: event.slot, releaseAt: event.releaseAt, state: 'draft', kind: 'test',
+        slot: event.slot, releaseAt: event.releaseAt, draftReleaseAt: event.releaseAt,
+        pendingRevision: event.revision, state: 'draft', kind: 'test',
       });
       await set(ref(migratedAdmin, `eventDrafts/${event.id}`), { details: event.details, media: {} });
-      await set(ref(migratedAdmin, `eventPublications/${event.id}`), {
-        revision: event.revision, releaseAt: event.releaseAt, details: event.details,
-      });
-      await update(ref(migratedAdmin), { [`eventSchedule/${event.id}/state`]: 'published' });
-      await set(ref(migratedAdmin, `eventDiscoveries/${event.slot}`), {
-        eventId: event.id, revision: event.revision, releaseAt: event.releaseAt,
+      await update(ref(migratedAdmin), {
+        [`eventPublications/${event.id}`]: { revision: event.revision, releaseAt: event.releaseAt, details: event.details },
+        [`eventSchedule/${event.id}/state`]: 'published',
+        [`eventDiscoveries/${event.slot}`]: { eventId: event.id, revision: event.revision, releaseAt: event.releaseAt },
       });
     }
 
