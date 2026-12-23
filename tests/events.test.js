@@ -136,7 +136,10 @@ test('countdowns use authorized values supplied at runtime', () => {
   assert.equal(remainingTime(1000, 0), '0d 00h 00m 01s');
   assert.equal(elapsedRelationship(86460000, 0), '0 años · 0 meses · 1 días · 0 h · 1 min · 0 s');
   assert.equal(elapsedRelationship(86460000, undefined), 'Contador no disponible');
+  assert.equal(elapsedRelationship(86460000, null), 'Contador no disponible');
   assert.equal(elapsedRelationship(86460000, 'fecha incorrecta'), 'Contador no disponible');
+  assert.equal(elapsedRelationship(86460000, 8640000000000001), 'Contador no disponible');
   assert.equal(elapsedRelationship(Number.NaN, 0), 'Contador no disponible');
+  assert.equal(elapsedRelationship(8640000000000001, 0), 'Contador no disponible');
   assert.equal(elapsedRelationship(1000, 2000), 'El contador aún no ha comenzado');
 });

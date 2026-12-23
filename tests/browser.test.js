@@ -7,7 +7,7 @@ import { resolve, extname, sep } from 'node:path';
 import { once } from 'node:events';
 import { chromium, webkit } from 'playwright';
 import { initializeTestEnvironment } from '@firebase/rules-unit-testing';
-import { get, set, ref } from 'firebase/database';
+import { get, set, update, ref } from 'firebase/database';
 import { days } from '../docs/advent.js';
 
 const projectId = 'demo-love-advent';
@@ -417,7 +417,11 @@ test(`${engine} three consecutive events unlock, survive reconnect and reload`, 
     assert.equal(await page.locator('#letter-dialog').evaluate((dialog) => dialog.open), false, 'cover transition closes any previous modal');
     assert.equal(await page.locator('#letter-title').textContent(), '', 'cover transition clears old letter content');
     assert.equal(await page.locator('#letter-body').textContent(), '', 'cover transition clears old letter content');
-    assert.match(await page.locator('#relationship-time').textContent(), /años/);
+    const firstRelationshipTime = await page.locator('#relationship-time').textContent();
+    assert.match(firstRelationshipTime, /años/);
+    await page.waitForTimeout(1_500);
+    const laterRelationshipTime = await page.locator('#relationship-time').textContent();
+    assert.notEqual(laterRelationshipTime, firstRelationshipTime, `visible relationship counter should advance: ${firstRelationshipTime} -> ${laterRelationshipTime}`);
     if (process.env.LOVE_ADVENT_SCREENSHOTS) await page.screenshot({ path: resolve(process.env.LOVE_ADVENT_SCREENSHOTS, `portada-movil-${engine}.png`) });
 
     await page.getByRole('button', { name: 'Ver las cartas' }).click();
@@ -454,6 +458,18 @@ test(`${engine} three consecutive events unlock, survive reconnect and reload`, 
     await page.getByRole('button', { name: /Iniciar sesión/ }).click();
     await page.getByRole('heading', { name: 'Ficción 3' }).waitFor({ timeout: 15_000 });
     assert.equal(await page.locator('#event-cover-view').isVisible(), true, 'a new session automatically opens an already available cover');
+    await env.withSecurityRulesDisabled(async (adminContext) => update(ref(adminContext.database()), {
+      [`eventPublications/${entries[2].id}/details/relationshipStart`]: 'fixture-invalid-timestamp',
+    }));
+    await page.getByRole('button', { name: 'Ver las cartas' }).click();
+    await page.getByRole('button', { name: 'Volver a la portada' }).click();
+    await page.getByText('Contador no disponible', { exact: true }).waitFor();
+    await env.withSecurityRulesDisabled(async (adminContext) => update(ref(adminContext.database()), {
+      [`eventPublications/${entries[2].id}/details/relationshipStart`]: null,
+    }));
+    await page.getByRole('button', { name: 'Ver las cartas' }).click();
+    await page.getByRole('button', { name: 'Volver a la portada' }).click();
+    await page.getByText('Contador no disponible', { exact: true }).waitFor();
 
     await context.close();
     context = await browserType.launchPersistentContext(dataDir, options);

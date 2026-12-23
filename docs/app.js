@@ -32,6 +32,7 @@ let letterVersion = 0;
 let subscriptions = [];
 let eventTimer;
 let countdownTimer;
+let coverTimer;
 let releasedEvents = {};
 let readEvents = new Set();
 let eventPollBusy = false;
@@ -55,7 +56,8 @@ const eventEditor = createEventEditor({
 
 function showView(name, focus = true) {
   if (activeView === 'event-cover' && name !== 'event-cover') {
-    clearInterval(countdownTimer);
+    clearInterval(coverTimer);
+    coverTimer = undefined;
     if (coverPreview) {
       byId('event-cover-title').textContent = '';
       byId('event-cover-body').textContent = '';
@@ -100,6 +102,8 @@ function resetSession() {
   clearTimeout(timer);
   clearTimeout(eventTimer);
   clearInterval(countdownTimer);
+  clearInterval(coverTimer);
+  coverTimer = undefined;
   releasedEvents = {};
   readEvents = new Set();
   eventPollBusy = false;
@@ -423,8 +427,8 @@ async function openCover(id, details) {
     showView('event-cover');
     const update = () => { byId('relationship-time').textContent = elapsedRelationship(Date.now() + clockOffset, content.relationshipStart); };
     update();
-    clearInterval(countdownTimer);
-    countdownTimer = setInterval(update, 1000);
+    clearInterval(coverTimer);
+    coverTimer = setInterval(update, 1000);
     renderEvents();
   } catch {
     // No authorized details means no transition.
@@ -544,7 +548,11 @@ byId('return-to-cover').addEventListener('click', () => {
   coverDismissed = false;
   openCover(coverId);
 });
-byId('open-gift').addEventListener('click', () => showView('calendar'));
+byId('open-gift').addEventListener('click', () => {
+  coverDismissed = Boolean(coverId);
+  showView('calendar');
+  renderCoverControl();
+});
 byId('home').addEventListener('click', (event) => {
   event.preventDefault();
   if (identity && (activeView !== 'editor' || editor.canLeave())) showView('welcome');
