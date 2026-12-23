@@ -87,7 +87,7 @@
         data.eventDrafts ||= {};
         data.eventPublications ||= {};
         data.eventDiscoveries ||= {};
-        data.eventSchedule[eventId] = { slot, releaseAt, state: 'published', kind: 'test', label: `Evento ficticio ${index + 1}`, presentation };
+        data.eventSchedule[eventId] = { slot, releaseAt, publishedRevision: rev, state: 'published', kind: 'test', label: `Evento ficticio ${index + 1}`, presentation };
         data.eventDrafts[eventId] = { details, media: {} };
         data.eventPublications[eventId] = { revision: rev, releaseAt, details, media: {} };
         data.eventDiscoveries[slot] = { eventId, revision: rev, releaseAt };

@@ -7,7 +7,7 @@ import { resolve, extname, sep } from 'node:path';
 import { once } from 'node:events';
 import { chromium, webkit } from 'playwright';
 import { initializeTestEnvironment } from '@firebase/rules-unit-testing';
-import { set, ref } from 'firebase/database';
+import { get, set, ref } from 'firebase/database';
 import { days } from '../docs/advent.js';
 
 const projectId = 'demo-love-advent';
@@ -275,6 +275,48 @@ for (const [engine, browserType, viewport] of [
         await reopened.getByText('Publicación confirmada.', { exact: true }).waitFor();
         await reopened.getByRole('button', { name: 'Volver al calendario' }).click();
         assert.equal(await reopened.getByRole('button', { name: '3 de diciembre de 2026, bloqueado', exact: true }).isDisabled(), true);
+
+        await reopened.getByRole('button', { name: 'Editor', exact: true }).click();
+        await reopened.locator('#event-editor-days').getByRole('button', { name: 'Evento', exact: true }).click();
+        const eventAdminDb = env.authenticatedContext(admin.uid).database();
+        const draftBefore = (await get(ref(eventAdminDb, `eventSchedule/${sampleEventId}`))).val();
+        const changedRelease = Math.ceil((Date.now() + 4 * 60 * 60 * 1000) / 60_000) * 60_000;
+        const changedLocal = await reopened.evaluate((value) => {
+          const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Madrid', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(value)).filter((part) => part.type !== 'literal').map((part) => [part.type, part.value]));
+          return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+        }, changedRelease);
+        await reopened.locator('#event-editor input[name="releaseAt"]').fill(changedLocal);
+        await reopened.locator('#event-editor input[name="title"]').fill('Borrador ficticio');
+        await reopened.locator('#event-editor textarea[name="body"]').fill('Contenido sintético para publicación futura.');
+        await reopened.locator('#event-editor').getByRole('button', { name: 'Guardar borrador' }).click();
+        await reopened.getByText('Borrador guardado.', { exact: true }).waitFor();
+        const afterDraft = (await get(ref(eventAdminDb, `eventSchedule/${sampleEventId}`))).val();
+        assert.equal(afterDraft.releaseAt, draftBefore.releaseAt, 'draft edits do not change the active release time');
+        assert.equal(afterDraft.state, 'draft', 'draft edits do not publish an event');
+        assert.equal(afterDraft.draftReleaseAt, changedRelease, 'the private draft date is persisted');
+        let publicationPrompt = '';
+        reopened.once('dialog', async (dialog) => { publicationPrompt = dialog.message(); await dialog.accept(); });
+        await reopened.locator('#event-editor').getByRole('button', { name: 'Publicar versión' }).click();
+        await reopened.getByText('Publicación confirmada.', { exact: true }).waitFor();
+        assert.ok(publicationPrompt.includes(new Date(changedRelease).toLocaleString('es-ES', { timeZone: 'Europe/Madrid', dateStyle: 'long', timeStyle: 'short' })), 'the confirmation names the exact input date');
+        const afterPublication = (await get(ref(eventAdminDb, `eventSchedule/${sampleEventId}`))).val();
+        let discovery;
+        await env.withSecurityRulesDisabled(async (adminContext) => { discovery = (await get(ref(adminContext.database(), `eventDiscoveries/${afterPublication.slot}`))).val(); });
+        assert.equal(afterPublication.releaseAt, changedRelease);
+        assert.equal(afterPublication.publishedRevision, discovery.revision);
+        assert.equal(discovery.releaseAt, changedRelease);
+        const readerDb = env.authenticatedContext(reader.uid).database();
+        await assert.rejects(get(ref(readerDb, `eventDiscoveries/${afterPublication.slot}`)), /permission/i);
+        await assert.rejects(get(ref(readerDb, `eventPublications/${sampleEventId}/details`)), /permission/i);
+        await reopened.locator('#event-editor select[name="presentation"]').selectOption('cover');
+        await reopened.locator('#event-editor').getByRole('button', { name: 'Previsualizar' }).click();
+        assert.equal(await reopened.locator('#event-cover-title').textContent(), 'Borrador ficticio');
+        await reopened.locator('#relationship-time').evaluate((node) => { node.textContent = 'Relación de ensayo'; });
+        await reopened.getByRole('button', { name: 'Cerrar sesión' }).click();
+        await reopened.getByRole('button', { name: /Iniciar sesión/ }).waitFor();
+        assert.equal(await reopened.locator('#event-cover-title').textContent(), '');
+        assert.equal(await reopened.locator('#event-cover-body').textContent(), '');
+        assert.equal(await reopened.locator('#relationship-time').textContent(), '');
       }
     } finally {
       await context?.close();
@@ -311,7 +353,7 @@ test(`${engine} three consecutive events unlock, survive reconnect and reload`, 
       { id: 'a89ba311-45b4-4a80-9be7-100000000002', slot: '02', releaseAt: base + 19000, presentation: 'night' },
       { id: 'a89ba311-45b4-4a80-9be7-100000000003', slot: '03', releaseAt: base + 31000, presentation: 'cover', relationshipStart: base - 86400000 * 400 },
     ];
-    const schedule = Object.fromEntries(entries.map((item) => [item.id, { slot: item.slot, releaseAt: item.releaseAt, state: 'published', kind: 'test', presentation: item.presentation }]));
+    const schedule = Object.fromEntries(entries.map((item, index) => [item.id, { slot: item.slot, releaseAt: item.releaseAt, publishedRevision: `test-revision-${index + 1}`, state: 'published', kind: 'test', presentation: item.presentation }]));
     const publications = Object.fromEntries(entries.map((item, index) => [item.id, {
       releaseAt: item.releaseAt, revision: `test-revision-${index + 1}`,
       details: { title: `Ficción ${index + 1}`, body: `Contenido de prueba ${index + 1}`, voucher: '', presentation: item.presentation,
@@ -358,7 +400,7 @@ test(`${engine} three consecutive events unlock, survive reconnect and reload`, 
       const { getDatabase, goOffline } = await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js');
       goOffline(getDatabase());
     });
-    await page.waitForTimeout(500);
+    await page.waitForTimeout(11_000); // Let the active poll timer expire while disconnected.
     await page.evaluate(async () => {
       const { getDatabase, goOnline } = await import('https://www.gstatic.com/firebasejs/13.4.0/firebase-database.js');
       goOnline(getDatabase());
@@ -369,22 +411,12 @@ test(`${engine} three consecutive events unlock, survive reconnect and reload`, 
     await page.getByRole('dialog').getByText('Contenido de prueba 2').waitFor();
     assert.equal(await page.locator('#letter-dialog').evaluate((dialog) => dialog.classList.contains('event-night-letter')), true);
     if (process.env.LOVE_ADVENT_SCREENSHOTS) await page.screenshot({ path: resolve(process.env.LOVE_ADVENT_SCREENSHOTS, 'e2e-experiencia-nocturna.png') });
-    await page.getByRole('button', { name: 'Cerrar carta' }).click();
-    if (engine === 'Chromium') {
-      // Freeze the tab across the next release, then wake it as a returning focused page.
-      const session = await context.newCDPSession(page);
-      try {
-        await session.send('Page.enable');
-        await session.send('Page.setWebLifecycleState', { state: 'frozen' });
-        await new Promise((resolve) => setTimeout(resolve, 12_000));
-        await session.send('Page.setWebLifecycleState', { state: 'active' });
-        await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-      } finally {
-        await session.detach();
-      }
-    }
-    await page.getByRole('heading', { name: 'Ficción 3' }).waitFor({ timeout: 20_000 });
+    // Keep the previous letter modal open. The next publication must close it before the cover transition.
+    await page.getByRole('heading', { name: 'Ficción 3' }).waitFor({ timeout: 25_000 });
     assert.equal(await page.locator('#event-cover-view').isVisible(), true, 'third experience replaces the cover automatically');
+    assert.equal(await page.locator('#letter-dialog').evaluate((dialog) => dialog.open), false, 'cover transition closes any previous modal');
+    assert.equal(await page.locator('#letter-title').textContent(), '', 'cover transition clears old letter content');
+    assert.equal(await page.locator('#letter-body').textContent(), '', 'cover transition clears old letter content');
     assert.match(await page.locator('#relationship-time').textContent(), /años/);
     if (process.env.LOVE_ADVENT_SCREENSHOTS) await page.screenshot({ path: resolve(process.env.LOVE_ADVENT_SCREENSHOTS, 'e2e-portada-permanente.png') });
 

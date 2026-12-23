@@ -118,6 +118,7 @@ test('isolated migration rehearsal backs up, applies rules/config, unlocks three
       await update(ref(migratedAdmin), {
         [`eventPublications/${event.id}`]: { revision: event.revision, releaseAt: event.releaseAt, details: event.details },
         [`eventSchedule/${event.id}/state`]: 'published',
+        [`eventSchedule/${event.id}/publishedRevision`]: event.revision,
         [`eventDiscoveries/${event.slot}`]: { eventId: event.id, revision: event.revision, releaseAt: event.releaseAt },
       });
     }

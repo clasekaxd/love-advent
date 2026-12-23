@@ -51,8 +51,8 @@ El ensayo local actual no requiere ese proyecto. Para una prueba hospedada, el p
 1. En Firebase Console, publica el archivo completo de reglas revisado para la versión aprobada. No edites reglas parciales a mano durante el cambio.
 2. Comprueba inmediatamente que la lectora aún puede iniciar sesión y abrir una carta de prueba ya disponible, y que un lector no puede leer `eventSchedule`, `eventPublications`, `eventDrafts` o `eventDiscoveries` como nodos superiores.
 3. Mediante una actualización parcial autenticada como administrador, inicializa solamente las rutas nuevas necesarias. No reemplaces `/`, `settings`, `publications`, `drafts` ni ningún nodo existente.
-4. Mantén todo evento nuevo en estado `draft`; prepara su identificador opaco, posición única y revisión. Las fechas y el contenido se introducen únicamente mediante el editor privado.
-5. Antes de publicar, confirma que publicación, revisión, fecha y posición coinciden. Publica detalles primero, cambia el estado y, al final, crea la posición de descubrimiento. El lector no debe obtener acceso antes de que Firebase autorice esa posición.
+4. Mantén todo evento nuevo en estado `draft`; prepara su identificador opaco, posición única y revisión. Las fechas y el contenido se introducen únicamente mediante el editor privado. Un guardado de borrador solo cambia `draftReleaseAt` y no adelanta el horario publicado.
+5. Publica con la acción explícita del editor. La actualización atómica escribe la publicación, el horario aprobado, `publishedRevision` y la posición de descubrimiento; los cuatro deben conservar la misma revisión y fecha. Si la actualización falla, comprueba que la última publicación y posición válidas sigan activas.
 6. Publica el frontend aprobado en GitHub Pages solo después de comprobar el SHA, la configuración pública de Firebase y el artefacto. La configuración pública no contiene contraseñas; Firebase Rules sigue siendo la frontera de autorización.
 
 ## 5. Comprobaciones posteriores
@@ -63,7 +63,7 @@ Con cuentas de prueba autorizadas, ejecuta las comprobaciones y guarda resultado
 - Lector autenticado: denegación de posición futura, borrador, retirado, identificador aleatorio inexistente y nodos superiores, tanto por SDK como por REST.
 - Sin autenticar: denegación de contenido.
 - Administrador: CRUD de borrador, vista previa, publicación y retirada; no modificar roles accidentalmente.
-- Sitio: login persistente, 24 sobres y cartas históricas, adjuntos bajo demanda, refresco al recuperar foco/conexión y consola sin errores.
+- Sitio: login persistente, 24 sobres y cartas históricas, adjuntos bajo demanda, refresco tras reconexión aunque no haya cambio de foco, y consola sin errores.
 - Privacidad: buscar títulos/datos de prueba del evento en recursos públicos, fuente compilada, almacenamiento local, logs y respuestas no autorizadas.
 
 No adelantes el reloj de producción para probar una apertura: el reloj del servidor decide. Usa únicamente el emulador para instantes límite.

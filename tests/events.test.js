@@ -22,8 +22,8 @@ test('integrated positions protect events and make withdrawal atomic', async () 
     await env.withSecurityRulesDisabled(async (ctx) => set(ref(ctx.database()), {
       settings: { roles: { admin: 'admin', [uid]: 'reader' } },
       eventSchedule: {
-        [releasedId]: { slot: '01', releaseAt: past, state: 'published', kind: 'event' },
-        [futureId]: { slot: '02', releaseAt: future, state: 'published', kind: 'event' },
+        [releasedId]: { slot: '01', releaseAt: past, publishedRevision: revision, state: 'published', kind: 'event' },
+        [futureId]: { slot: '02', releaseAt: future, publishedRevision: revision, state: 'published', kind: 'event' },
       },
       eventDrafts: { [futureId]: { details: fake } },
       eventPublications: {
@@ -70,7 +70,7 @@ test('draft schedule changes stay private and publish as one atomic transition',
     const newRevision = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
     await env.withSecurityRulesDisabled(async (ctx) => set(ref(ctx.database()), {
       settings: { roles: { admin: 'admin', reader: 'reader' } },
-      eventSchedule: { [eventId]: { slot: '01', releaseAt: oldRelease, draftReleaseAt: oldRelease, state: 'published', kind: 'event' } },
+      eventSchedule: { [eventId]: { slot: '01', releaseAt: oldRelease, draftReleaseAt: oldRelease, publishedRevision: revision, state: 'published', kind: 'event' } },
       eventDrafts: { [eventId]: { details: fake } },
       eventPublications: { [eventId]: { revision, releaseAt: oldRelease, details: fake } },
       eventDiscoveries: { '01': { eventId, revision, releaseAt: oldRelease } },
@@ -100,11 +100,30 @@ test('draft schedule changes stay private and publish as one atomic transition',
       [`eventPublications/${eventId}`]: { revision: newRevision, releaseAt: draftRelease, details: next, media: { sample: 'bmV4dA==' } },
       [`eventSchedule/${eventId}/releaseAt`]: draftRelease,
       [`eventSchedule/${eventId}/state`]: 'published',
+      [`eventSchedule/${eventId}/publishedRevision`]: newRevision,
       'eventDiscoveries/01': { eventId, revision: newRevision, releaseAt: draftRelease },
     }));
     assert.equal((await assertSucceeds(get(ref(reader, 'eventDiscoveries/01')))).val().revision, newRevision);
     assert.equal((await assertSucceeds(get(ref(reader, `eventPublications/${eventId}/details`)))).val().title, next.title);
     assert.equal((await assertSucceeds(get(ref(reader, `eventPublications/${eventId}/media/sample`)))).val(), 'bmV4dA==');
+
+    const denyInconsistent = async () => {
+      await assertFails(get(ref(reader, 'eventDiscoveries/01')));
+      await assertFails(get(ref(reader, `eventPublications/${eventId}/details`)));
+      await assertFails(get(ref(reader, `eventPublications/${eventId}/media/sample`)));
+    };
+    await env.withSecurityRulesDisabled(async (ctx) => update(ref(ctx.database()), { 'eventDiscoveries/01/releaseAt': draftRelease + 1 }));
+    await denyInconsistent();
+    await env.withSecurityRulesDisabled(async (ctx) => update(ref(ctx.database()), { 'eventDiscoveries/01/releaseAt': draftRelease, 'eventDiscoveries/01/revision': staleRevision }));
+    await denyInconsistent();
+    await env.withSecurityRulesDisabled(async (ctx) => update(ref(ctx.database()), { 'eventDiscoveries/01/revision': newRevision, [`eventPublications/${eventId}/releaseAt`]: draftRelease + 1 }));
+    await denyInconsistent();
+    await env.withSecurityRulesDisabled(async (ctx) => update(ref(ctx.database()), { [`eventPublications/${eventId}/releaseAt`]: draftRelease, [`eventSchedule/${eventId}/releaseAt`]: draftRelease + 1 }));
+    await denyInconsistent();
+    await env.withSecurityRulesDisabled(async (ctx) => update(ref(ctx.database()), { [`eventSchedule/${eventId}/releaseAt`]: draftRelease, [`eventSchedule/${eventId}/publishedRevision`]: staleRevision }));
+    await denyInconsistent();
+    await env.withSecurityRulesDisabled(async (ctx) => update(ref(ctx.database()), { [`eventSchedule/${eventId}/publishedRevision`]: newRevision }));
+    assert.equal((await assertSucceeds(get(ref(reader, 'eventDiscoveries/01')))).val().revision, newRevision);
 
     const absent = '00000000-0000-4000-8000-000000000099';
     assert.equal((await assertSucceeds(get(ref(admin, `eventPublications/${absent}/details`)))).val(), null);

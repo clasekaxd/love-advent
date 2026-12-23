@@ -52,6 +52,7 @@
     let sessionController = new AbortController();
     let pollBusy = false;
     let checksBusy = false;
+    let renewalPromise = null;
     let seenPositions = new Set();
     const $ = (id) => document.getElementById(id);
     const logLines = [];
@@ -61,18 +62,23 @@
     }
     function baseUrl() {
       const url = new URL($('databaseUrl').value.trim());
-      if (url.protocol !== 'https:' || url.hostname !== 'love-advent-test-default-rtdb.europe-west1.firebasedatabase.app' || (url.pathname !== '/' && url.pathname !== '')) throw new Error('Destino no permitido: usa solo la URL exacta de la base de pruebas.');
+      if (url.protocol !== 'https:' || url.hostname !== 'love-advent-test-default-rtdb.europe-west1.firebasedatabase.app' || url.port || url.username || url.password || url.search || url.hash || (url.pathname !== '/' && url.pathname !== '')) throw new Error('Destino no permitido: usa solo la URL exacta de la base de pruebas.');
       return url.origin;
     }
     async function signIn(email, password) {
       endSession();
+      const version = sessionVersion;
+      const controller = sessionController;
+      baseUrl();
       const apiKey = $('apiKey').value.trim();
       if (!apiKey) throw new Error('Introduce la API key pública desde Firebase Console.');
       const response = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(apiKey)}`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ email, password, returnSecureToken: true }),
+        signal: controller.signal,
       });
       const body = await response.json();
+      if (version !== sessionVersion || controller.signal.aborted) return false;
       if (!response.ok) throw new Error(`Inicio de sesión denegado (HTTP ${response.status}). Comprueba la cuenta de pruebas, API key y contraseña.`);
       if (!response.ok || !body.idToken || !body.refreshToken || !body.localId) throw new Error('Inicio de sesión denegado. Comprueba la cuenta ficticia de pruebas.');
       idToken = body.idToken;
@@ -83,102 +89,123 @@
       $('password').value = '';
       $('session').textContent = 'Sesión ficticia activa; credenciales solo en memoria.';
       log('Autenticación de prueba correcta; credenciales ocultas y no persistidas.');
+      return true;
     }
-    async function renewToken(version) {
-      if (!refreshToken || version !== sessionVersion) return false;
+    function renewToken(version, controller) {
+      if (version !== sessionVersion || !refreshToken || controller.signal.aborted) return Promise.resolve(false);
+      if (renewalPromise?.version === version) return renewalPromise.promise;
+      const refresh = refreshToken;
+      const promise = (async () => {
       const response = await fetch(`https://securetoken.googleapis.com/v1/token?key=${encodeURIComponent($('apiKey').value.trim())}`, {
         method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: refreshToken }),
-        signal: sessionController.signal,
+        body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: refresh }),
+        signal: controller.signal,
       });
       const body = await response.json();
-      if (!response.ok || version !== sessionVersion || !body.id_token || !body.refresh_token) return false;
+      if (!response.ok || version !== sessionVersion || controller.signal.aborted || !body.id_token || !body.refresh_token) return false;
       idToken = body.id_token;
       refreshToken = body.refresh_token;
       tokenRefreshedAt = Date.now();
       return true;
+      })();
+      renewalPromise = { version, promise };
+      promise.finally(() => { if (renewalPromise?.promise === promise) renewalPromise = null; }).catch(() => {});
+      return promise;
     }
-    async function request(path, version = sessionVersion, retry = true, anonymous = false) {
+    async function request(path, version = sessionVersion, retry = true, anonymous = false, controller = sessionController) {
       if ((!identity && !anonymous) || version !== sessionVersion) return { status: 0, data: null };
       const auth = anonymous ? '' : `?auth=${encodeURIComponent(idToken)}`;
       const url = `${baseUrl()}/${path.replace(/^\//, '')}.json${auth}`;
-      const response = await fetch(url, { signal: sessionController.signal });
+      const response = await fetch(url, { signal: controller.signal });
       const text = await response.text();
       let data = null;
       try { data = text ? JSON.parse(text) : null; } catch { data = null; }
-      if (!anonymous && response.status === 401 && retry && Date.now() - tokenRefreshedAt >= 45 * 60 * 1000 && await renewToken(version)) return request(path, version, false);
+      if (!anonymous && response.status === 401 && retry && Date.now() - tokenRefreshedAt >= 45 * 60 * 1000 && await renewToken(version, controller)) return request(path, version, false, false, controller);
       return version === sessionVersion ? { status: response.status, data } : { status: 0, data: null };
     }
-    async function readCheck(path, shouldAllow, label) {
+    async function readCheck(path, shouldAllow, label, version, controller) {
       try {
-        const result = await request(path);
+        const result = await request(path, version, true, false, controller);
+        if (version !== sessionVersion) return { status: 0, data: null, ok: false };
         const actualAllow = result.status >= 200 && result.status < 300;
         const ok = actualAllow === shouldAllow;
         log(`${ok ? 'OK' : 'REVISAR'} ${label}: HTTP ${result.status}${actualAllow && result.data !== null ? ' · dato recibido' : ''}`);
         return { ...result, ok };
       } catch {
+        if (version !== sessionVersion) return { status: 0, data: null, ok: false };
         log(`ERROR de red/CORS en ${label}; no se interpreta como una denegación de reglas.`);
         return { status: 0, data: null, ok: false };
       }
     }
-    async function runChecks() {
-      if (!idToken || checksBusy) { if (!idToken) log('Inicia sesión con una cuenta ficticia primero.'); return; }
+    async function runChecks(version = sessionVersion, controller = sessionController) {
+      if (!idToken || version !== sessionVersion || checksBusy) { if (!idToken) log('Inicia sesión con una cuenta ficticia primero.'); return; }
       checksBusy = true;
-      const version = sessionVersion;
+      const admin = isAdmin;
       try {
-      await readCheck('settings/days', true, 'calendario anterior disponible');
-      await readCheck('publications/01/details', true, 'carta anterior de prueba');
-      await readCheck('drafts/24/details', isAdmin, 'borrador del calendario reservado al administrador');
-      await readCheck('eventSchedule', isAdmin, 'lectura del nodo eventSchedule');
-      await readCheck('eventDiscoveries', false, 'lectura superior de posiciones denegada');
-      await readCheck('eventPublications', false, 'lectura superior de publicaciones denegada');
-      await readCheck('eventDrafts', false, 'lectura superior de borradores denegada');
+      const check = async (...args) => { if (version === sessionVersion) await readCheck(...args, version, controller); };
+      await check('settings/days', true, 'calendario anterior disponible');
+      await check('publications/01/details', true, 'carta anterior de prueba');
+      await check('drafts/24/details', admin, 'borrador del calendario reservado al administrador');
+      await check('eventSchedule', admin, 'lectura del nodo eventSchedule');
+      await check('eventDiscoveries', false, 'lectura superior de posiciones denegada');
+      await check('eventPublications', false, 'lectura superior de publicaciones denegada');
+      await check('eventDrafts', false, 'lectura superior de borradores denegada');
       for (const slot of ['01', '02', '03', '04']) {
-        const result = await request(`eventDiscoveries/${slot}`);
+        if (version !== sessionVersion) return;
+        const result = await request(`eventDiscoveries/${slot}`, version, true, false, controller);
+        if (version !== sessionVersion) return;
         log(`Posición ${slot}: HTTP ${result.status}${result.status === 200 && result.data?.eventId ? ' · autorizada por Firebase' : ' · bloqueada o inexistente'}`);
         if (result.status === 200 && result.data?.eventId) {
-          const pub = await readCheck(`eventPublications/${result.data.eventId}/details`, true, `detalle autorizado posición ${slot}`);
+          const pub = await readCheck(`eventPublications/${result.data.eventId}/details`, true, `detalle autorizado posición ${slot}`, version, controller);
+          if (version !== sessionVersion) return;
           if (pub.status === 200 && pub.data) log(`Detalle accesible bajo demanda para la posición ${slot}; contenido oculto.`);
         }
       }
       const ids = $('eventIds').value.split(/\s+/).filter((value) => /^[0-9a-f-]{36}$/i.test(value));
       for (const id of ids) {
-        await readCheck(`eventDrafts/${id}`, isAdmin, `borrador privado ${id.slice(0, 8)}…`);
-        const result = await request(`eventPublications/${id}/details`);
+        if (version !== sessionVersion) return;
+        await readCheck(`eventDrafts/${id}`, admin, `borrador privado ${id.slice(0, 8)}…`, version, controller);
+        const result = await request(`eventPublications/${id}/details`, version, true, false, controller);
+        if (version !== sessionVersion) return;
         log(`Lectura directa de contenido para ID ficticio ${id.slice(0, 8)}…: HTTP ${result.status}${result.status === 200 ? ' · disponible/autorizado' : ' · denegado por ahora'}`);
       }
-      const unknown = await request('eventPublications/00000000-0000-4000-8000-000000000000/details');
+      if (version !== sessionVersion) return;
+      const unknown = await request('eventPublications/00000000-0000-4000-8000-000000000000/details', version, true, false, controller);
+      if (version !== sessionVersion) return;
       log(`ID aleatorio inexistente: HTTP ${unknown.status}. Compáralo con el ID de una posición futura: el estado de denegación debe coincidir.`);
-      if (identity && !isAdmin) {
+      if (identity && !admin) {
         for (const path of ['eventSchedule/probe-deny', 'eventDiscoveries/04', 'eventPublications/00000000-0000-4000-8000-000000000000', 'eventDrafts/00000000-0000-4000-8000-000000000000', 'settings/roles/probe-deny']) {
-          const response = await fetch(`${baseUrl()}/${path}.json?auth=${encodeURIComponent(idToken)}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: 'null', signal: sessionController.signal });
+          if (version !== sessionVersion) return;
+          const response = await fetch(`${baseUrl()}/${path}.json?auth=${encodeURIComponent(idToken)}`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: 'null', signal: controller.signal });
+          if (version !== sessionVersion) return;
           log(`Escritura lectora sobre ${path} (DELETE inocuo de ruta no existente): HTTP ${response.status}${response.status === 401 ? ' · denegada' : ' · REVISAR, no se cambió una ruta existente'}`);
         }
       }
       log('La autorización de cada posición y contenido depende de las reglas y de now en Firebase, nunca del reloj local.');
-      } finally { checksBusy = false; }
+      } finally { if (version === sessionVersion) checksBusy = false; }
     }
     async function pollPositions() {
       if (!idToken || pollBusy) return;
       pollBusy = true;
       const version = sessionVersion;
+      const controller = sessionController;
       try { for (const slot of ['01', '02', '03']) {
         if (version !== sessionVersion) return;
         try {
-          const result = await request(`eventDiscoveries/${slot}`, version);
+          const result = await request(`eventDiscoveries/${slot}`, version, true, false, controller);
           if (result.status !== 200 || !result.data?.eventId || seenPositions.has(slot)) continue;
-          const details = await request(`eventPublications/${result.data.eventId}/details`, version);
+          const details = await request(`eventPublications/${result.data.eventId}/details`, version, true, false, controller);
           if (version !== sessionVersion) return;
           if (details.status === 200 && details.data && typeof details.data.title === 'string' && typeof details.data.body === 'string' && typeof details.data.voucher === 'string') {
             seenPositions.add(slot);
             log(`Posición ${slot} y contenido ficticio validados; marcada como completada.`);
           } else log(`Posición ${slot} aún no procesable (detalle HTTP ${details.status}); se reintentará en el siguiente sondeo.`);
-        } catch { log('Error de red/CORS en la consulta de posiciones; no se interpreta como bloqueo temporal.'); }
-      } } finally { pollBusy = false; }
+        } catch { if (version === sessionVersion) log('Error de red/CORS en la consulta de posiciones; no se interpreta como bloqueo temporal.'); }
+      } } finally { if (version === sessionVersion) pollBusy = false; }
     }
     $('login').addEventListener('click', async () => {
-      try { await signIn($('email').value.trim(), $('password').value); await runChecks(); }
-      catch (error) { $('password').value = ''; log(error.message); }
+      try { const active = await signIn($('email').value.trim(), $('password').value); if (active) await runChecks(); }
+      catch (error) { if (error.name !== 'AbortError') { $('password').value = ''; log(error.message); } }
     });
     $('logout').addEventListener('click', () => {
       endSession();
@@ -189,6 +216,7 @@
       sessionController = new AbortController();
       if (pollTimer) clearInterval(pollTimer);
       pollTimer = null;
+      renewalPromise = null;
       $('togglePoll').textContent = 'Iniciar sondeo cada 15 s';
       pollBusy = false; checksBusy = false; seenPositions = new Set();
       idToken = null; refreshToken = null; tokenRefreshedAt = 0; identity = null; isAdmin = false; $('password').value = ''; $('session').textContent = 'Sin sesión.'; log('Sesión y credenciales eliminadas de memoria.');

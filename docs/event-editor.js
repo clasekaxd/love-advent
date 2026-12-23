@@ -46,7 +46,7 @@ export function createEventEditor({ getApi, showLetter, onPublished }) {
     return candidate - (represented - candidate);
   };
   const label = (id) => schedule[id]?.label || 'Evento';
-  const date = (id) => new Date(schedule[id].draftReleaseAt ?? schedule[id].releaseAt).toLocaleString('es-ES', { timeZone: 'Europe/Madrid', dateStyle: 'long', timeStyle: 'short' });
+  const date = (id, releaseAt = schedule[id].draftReleaseAt ?? schedule[id].releaseAt) => new Date(releaseAt).toLocaleString('es-ES', { timeZone: 'Europe/Madrid', dateStyle: 'long', timeStyle: 'short' });
   const enable = (value) => {
     busy = !value;
     form.querySelectorAll('input,textarea,button').forEach((item) => { item.disabled = !value; });
@@ -212,10 +212,12 @@ export function createEventEditor({ getApi, showLetter, onPublished }) {
       if (!publish || dirty) {
         verifyWrite({ [`eventDrafts/${id}`]: draft });
         await api.publish({ [`eventDrafts/${id}`]: draft, [`eventSchedule/${id}/draftReleaseAt`]: releaseAt, [`eventSchedule/${id}/draftPresentation`]: presentation, [`eventSchedule/${id}/pendingRevision`]: revision });
+        schedule[id] = { ...schedule[id], draftReleaseAt: releaseAt, draftPresentation: presentation };
         dirty = false;
       } else if (publish) {
         // Backfill the private draft date for older events without changing their public schedule.
         await api.publish({ [`eventSchedule/${id}/draftReleaseAt`]: releaseAt, [`eventSchedule/${id}/draftPresentation`]: presentation, [`eventSchedule/${id}/pendingRevision`]: revision });
+        schedule[id] = { ...schedule[id], draftReleaseAt: releaseAt, draftPresentation: presentation };
       }
       if (publish) {
         const publication = { revision, releaseAt, details, media };
@@ -225,6 +227,7 @@ export function createEventEditor({ getApi, showLetter, onPublished }) {
           [`eventSchedule/${id}/releaseAt`]: releaseAt,
           [`eventSchedule/${id}/presentation`]: presentation,
           [`eventSchedule/${id}/state`]: 'published',
+          [`eventSchedule/${id}/publishedRevision`]: revision,
           [`eventDiscoveries/${schedule[id].slot}`]: { eventId: id, revision, releaseAt },
         });
         schedule[id] = { ...schedule[id], releaseAt, draftReleaseAt: releaseAt, presentation, draftPresentation: presentation, state: 'published' };
@@ -255,7 +258,9 @@ export function createEventEditor({ getApi, showLetter, onPublished }) {
       status.textContent = 'Añade contenido antes de publicar.';
       return;
     }
-    if (confirm(`Publicar esta versión con apertura el ${date(selected)}?`)) save(true);
+    const releaseAt = fromLocalInput(form.elements.releaseAt.value);
+    if (!Number.isFinite(releaseAt)) { status.textContent = 'Fecha no válida.'; return; }
+    if (confirm(`Publicar esta versión con apertura el ${date(selected, releaseAt)}?`)) save(true);
   });
 
   return { open, reset: () => { section.hidden = true; schedule = {}; selected = undefined; attachments = []; dirty = false; form.reset(); } };

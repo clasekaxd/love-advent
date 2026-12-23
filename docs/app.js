@@ -36,6 +36,7 @@ let releasedEvents = {};
 let readEvents = new Set();
 let eventPollBusy = false;
 let coverId;
+let coverPreview = false;
 const objectUrls = new Set();
 
 const editor = createEditor({
@@ -52,6 +53,15 @@ const eventEditor = createEventEditor({
 });
 
 function showView(name, focus = true) {
+  if (activeView === 'event-cover' && name !== 'event-cover') {
+    clearInterval(countdownTimer);
+    if (coverPreview) {
+      byId('event-cover-title').textContent = '';
+      byId('event-cover-body').textContent = '';
+      byId('relationship-time').textContent = '';
+      coverPreview = false;
+    }
+  }
   if (activeView === 'editor' && name !== 'editor') editor.reset();
   for (const view of views) byId(`${view}-view`).hidden = view !== name;
   activeView = name;
@@ -93,6 +103,10 @@ function resetSession() {
   readEvents = new Set();
   eventPollBusy = false;
   coverId = undefined;
+  coverPreview = false;
+  byId('event-cover-title').textContent = '';
+  byId('event-cover-body').textContent = '';
+  byId('relationship-time').textContent = '';
   byId('event-envelopes').replaceChildren();
   byId('event-envelopes').hidden = true;
   eventEditor.reset();
@@ -183,8 +197,8 @@ async function changeSession(user) {
       api.subscribe('.info/connected', (online) => {
         if (version !== sessionVersion) return;
         connected = online === true;
-        if (connected) { refreshCalendar(); refreshEvents(); }
-        else calendarStatus.textContent = 'Conectando para comprobar los sobres…';
+        if (connected) { refreshCalendar(); refreshEvents(version); scheduleEventPoll(version); }
+        else { clearTimeout(eventTimer); eventTimer = undefined; calendarStatus.textContent = 'Conectando para comprobar los sobres…'; }
       }),
     ];
     scheduleEventPoll();
@@ -294,19 +308,19 @@ async function refreshCalendar() {
   }
 }
 
-function scheduleEventPoll() {
+function scheduleEventPoll(version = sessionVersion) {
   clearTimeout(eventTimer);
-  if (!identity || !connected) return;
+  if (!identity || !connected || version !== sessionVersion) return;
   eventTimer = setTimeout(async () => {
-    await refreshEvents();
-    scheduleEventPoll();
+    eventTimer = undefined;
+    await refreshEvents(version);
+    if (version === sessionVersion && identity && connected) scheduleEventPoll(version);
   }, 10_000);
 }
 
-async function refreshEvents() {
-  if (!identity || !connected || eventPollBusy) return;
+async function refreshEvents(version = sessionVersion) {
+  if (!identity || !connected || version !== sessionVersion || eventPollBusy) return;
   eventPollBusy = true;
-  const version = sessionVersion;
   try {
     const index = await api.releasedEvents();
     if (version !== sessionVersion || !connected) return;
@@ -327,7 +341,7 @@ async function refreshEvents() {
   } catch {
     // A denied or interrupted query cannot reveal a hidden event.
   } finally {
-    eventPollBusy = false;
+    if (version === sessionVersion) eventPollBusy = false;
   }
 }
 
@@ -381,8 +395,7 @@ async function openEvent(id) {
     letterDialog.classList.toggle('event-night-letter', details.presentation === 'night');
   } catch {
     // The server can revoke or defer access; keep the event hidden if it does.
-    delete releasedEvents[id];
-    renderEvents();
+    if (version === sessionVersion) { delete releasedEvents[id]; renderEvents(); }
   }
 }
 
@@ -392,6 +405,8 @@ async function openCover(id, details) {
   try {
     const content = details || await api.read(`eventPublications/${id}/details`);
     if (version !== sessionVersion || !connected || !content || content.presentation !== 'cover') return;
+    clearLetter();
+    coverPreview = false;
     coverId = id;
     byId('event-cover-title').textContent = content.title || '';
     byId('event-cover-body').textContent = content.body || '';
@@ -439,6 +454,7 @@ async function openEnvelope(day, button) {
 function showLetter(day, letter, loadMedia, preview = false) {
   clearLetter();
   if (preview && letter.presentation === 'cover') {
+    coverPreview = true;
     byId('event-cover-title').textContent = letter.title || 'Vista previa';
     byId('event-cover-body').textContent = letter.body || '';
     showView('event-cover');
