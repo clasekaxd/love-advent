@@ -22,28 +22,31 @@
     <section class="card" aria-labelledby="notice-title">
       <h2 id="notice-title">Solo datos ficticios</h2>
       <p>Esta página funciona sin conexión y no solicita ni guarda credenciales. Descarga snapshots para importar manualmente en la base de pruebas. La importación en la raíz reemplaza el árbol; úsala solo en <code>love-advent-test</code> y después de guardar un respaldo.</p>
+      <label>UID ficticio de la cuenta admin de ensayo <input id="adminUid" autocomplete="off" spellcheck="false"></label>
+      <label>UID ficticio de la cuenta lectora de ensayo <input id="readerUid" autocomplete="off" spellcheck="false"></label>
       <button id="baseline" type="button">Descargar baseline (calendario anterior)</button>
       <button id="migration" type="button">Descargar snapshot migrado (+10, +20, +30 min)</button>
       <p id="status" role="status" aria-live="polite"></p>
     </section>
   </main>
   <script>
-    const ADMIN_UID = '3b0kuAXDcQPUPccg38bGo04Tteq1';
-    const READER_UID = 'AjbsQMvlfUSRBpuWxE8kWtTURA63';
     const revision = () => crypto.randomUUID();
     const dayKey = (n) => String(n).padStart(2, '0');
 
     function baseline() {
+      const adminUid = document.getElementById('adminUid').value.trim();
+      const readerUid = document.getElementById('readerUid').value.trim();
+      if (!adminUid || !readerUid || adminUid === readerUid) throw new Error('Introduce dos UID ficticios distintos para el ensayo.');
       const days = {};
       const drafts = {};
       for (let day = 1; day <= 24; day++) {
-        // 00:00 Europe/Madrid in December (UTC+01:00), 2026.
-        days[dayKey(day)] = Date.UTC(2026, 11, day) - 60 * 60 * 1000;
+        // Calendario de ensayo en un año ficticio; no representa una temporada real.
+        days[dayKey(day)] = Date.UTC(2098, 11, day) - 60 * 60 * 1000;
         drafts[dayKey(day)] = { details: { title: '', body: '', voucher: '' }, media: {} };
       }
       return {
         settings: {
-          roles: { [ADMIN_UID]: 'admin', [READER_UID]: 'reader' },
+          roles: { [adminUid]: 'admin', [readerUid]: 'reader' },
           days,
         },
         welcome: {
@@ -103,14 +106,17 @@
     }
 
     document.getElementById('baseline').addEventListener('click', () => {
-      download('love-advent-fake-baseline.json', baseline());
-      document.getElementById('status').textContent = 'Baseline ficticio descargado. Contiene 24 días, 24 borradores vacíos y una carta anterior de prueba.';
+      try {
+        download('love-advent-fake-baseline.json', baseline());
+        document.getElementById('status').textContent = 'Baseline ficticio descargado. Contiene 24 posiciones, 24 borradores vacíos y una carta anterior de prueba.';
+      } catch (error) { document.getElementById('status').textContent = error.message; }
     });
     document.getElementById('migration').addEventListener('click', () => {
-      const data = migrationSnapshot();
-      download('love-advent-fake-migration.json', data);
-      const dates = Object.values(data.eventSchedule).map((event) => new Date(event.releaseAt).toLocaleString());
-      document.getElementById('status').textContent = `Snapshot migrado descargado. Desbloqueos calculados ahora: ${dates.join(' · ')}. Si la importación tarda, genera otro snapshot.`;
+      try {
+        const data = migrationSnapshot();
+        download('love-advent-fake-migration.json', data);
+        document.getElementById('status').textContent = 'Snapshot ficticio descargado. Las aperturas se calculan desde el instante de generación.';
+      } catch (error) { document.getElementById('status').textContent = error.message; }
     });
   </script>
 </body>

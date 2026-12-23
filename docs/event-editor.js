@@ -46,7 +46,7 @@ export function createEventEditor({ getApi, showLetter, onPublished }) {
     return candidate - (represented - candidate);
   };
   const label = (id) => schedule[id]?.label || 'Evento';
-  const date = (id) => new Date(schedule[id].releaseAt).toLocaleString('es-ES', { timeZone: 'Europe/Madrid', dateStyle: 'long', timeStyle: 'short' });
+  const date = (id) => new Date(schedule[id].draftReleaseAt ?? schedule[id].releaseAt).toLocaleString('es-ES', { timeZone: 'Europe/Madrid', dateStyle: 'long', timeStyle: 'short' });
   const enable = (value) => {
     busy = !value;
     form.querySelectorAll('input,textarea,button').forEach((item) => { item.disabled = !value; });
@@ -84,7 +84,7 @@ export function createEventEditor({ getApi, showLetter, onPublished }) {
     try {
       const details = await getApi().read(`eventDrafts/${id}/details`);
       for (const name of ['title', 'body', 'voucher']) form.elements[name].value = details?.[name] || '';
-      form.elements.releaseAt.value = toLocalInput(schedule[id].releaseAt);
+      form.elements.releaseAt.value = toLocalInput(schedule[id].draftReleaseAt ?? schedule[id].releaseAt);
       form.elements.countdownTo.value = toLocalInput(details?.countdownTo);
       form.elements.relationshipStart.value = toLocalInput(details?.relationshipStart);
       form.elements.presentation.value = details?.presentation || schedule[id].presentation || 'letter';
@@ -155,7 +155,7 @@ export function createEventEditor({ getApi, showLetter, onPublished }) {
     const slot = ['01', '02', '03'].find((candidate) => !used.has(candidate));
     if (!slot) { status.textContent = 'No quedan posiciones disponibles.'; return; }
     const id = crypto.randomUUID();
-    const info = { slot, releaseAt, state: 'draft', kind: 'event', label: 'Evento', presentation: 'letter' };
+    const info = { slot, releaseAt, draftReleaseAt: releaseAt, state: 'draft', kind: 'event', label: 'Evento', presentation: 'letter' };
     try {
       await getApi().write(`eventSchedule/${id}`, info);
       await getApi().write(`eventDrafts/${id}`, { details: { title: '', body: '', voucher: '' }, media: {} });
@@ -201,9 +201,7 @@ export function createEventEditor({ getApi, showLetter, onPublished }) {
       const relationshipStart = fromLocalInput(form.elements.relationshipStart.value);
       const presentation = form.elements.presentation.value;
       if (!Number.isFinite(releaseAt) || !schedule[id].slot || !['letter','night','cover'].includes(presentation) || (countdownTo && (!Number.isFinite(countdownTo) || countdownTo <= releaseAt)) || (relationshipStart && !Number.isFinite(relationshipStart))) throw new Error('Revisa la fecha, la posición y la experiencia.');
-      const updatedSchedule = { ...schedule[id], releaseAt, presentation };
-      await api.write(`eventSchedule/${id}`, updatedSchedule);
-      schedule[id] = updatedSchedule;
+      const revision = crypto.randomUUID();
       const complete = [];
       for (const file of attachments) complete.push({
         ...file,
@@ -213,17 +211,23 @@ export function createEventEditor({ getApi, showLetter, onPublished }) {
       const draft = { details, media };
       if (!publish || dirty) {
         verifyWrite({ [`eventDrafts/${id}`]: draft });
-        await api.write(`eventDrafts/${id}`, draft);
+        await api.publish({ [`eventDrafts/${id}`]: draft, [`eventSchedule/${id}/draftReleaseAt`]: releaseAt, [`eventSchedule/${id}/draftPresentation`]: presentation, [`eventSchedule/${id}/pendingRevision`]: revision });
         dirty = false;
+      } else if (publish) {
+        // Backfill the private draft date for older events without changing their public schedule.
+        await api.publish({ [`eventSchedule/${id}/draftReleaseAt`]: releaseAt, [`eventSchedule/${id}/draftPresentation`]: presentation, [`eventSchedule/${id}/pendingRevision`]: revision });
       }
       if (publish) {
-        const revision = crypto.randomUUID();
-        const releaseAt = schedule[id].releaseAt;
         const publication = { revision, releaseAt, details, media };
         verifyWrite({ [`eventPublications/${id}`]: publication });
-        await api.write(`eventPublications/${id}`, publication);
-        await api.write(`eventSchedule/${id}/state`, 'published');
-        await api.write(`eventDiscoveries/${schedule[id].slot}`, { eventId: id, revision, releaseAt });
+        await api.publish({
+          [`eventPublications/${id}`]: publication,
+          [`eventSchedule/${id}/releaseAt`]: releaseAt,
+          [`eventSchedule/${id}/presentation`]: presentation,
+          [`eventSchedule/${id}/state`]: 'published',
+          [`eventDiscoveries/${schedule[id].slot}`]: { eventId: id, revision, releaseAt },
+        });
+        schedule[id] = { ...schedule[id], releaseAt, draftReleaseAt: releaseAt, presentation, draftPresentation: presentation, state: 'published' };
         onPublished();
       }
       status.textContent = publish ? 'Publicación confirmada.' : 'Borrador guardado.';
